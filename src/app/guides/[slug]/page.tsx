@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
-import { ContourArt } from "@/components/contour-art";
+import { AtlasGridArt } from "@/components/atlas-grid-art";
 import { CopyLink } from "@/components/copy-link";
 import { MarkdownContent } from "@/components/markdown-content";
+import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { getSiteOrigin } from "@/lib/env";
 import { imageSrcSet } from "@/lib/storage/image-srcset";
@@ -85,21 +86,22 @@ export default async function GuidePage({ params }: Props) {
   ].filter(Boolean);
 
   return (
-    <>
-      <div className="masthead">
+    <div className="page-shell">
+      <div className="detail-banner">
         <div className="container">
-          <SiteHeader label="详情页导航">
+          <SiteHeader variant="dark" label="详情页导航">
             <Link className="nav-link" href="/">全部攻略</Link>
           </SiteHeader>
         </div>
       </div>
-      <main>
+
+      <main className="page-main">
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}
         />
-        <header className={guide.coverImage ? "masthead detail-hero has-cover" : "masthead detail-hero"}>
-          <ContourArt />
+        <header className={guide.coverImage ? "detail-hero has-cover" : "detail-hero"}>
+          <AtlasGridArt className="atlas-art atlas-art-dark" />
           <div id="main-content" className="container detail-heading" tabIndex={-1}>
             <h1 className="display-title">{guide.title}</h1>
             <p className="detail-meta">{metaParts.join(" · ")}</p>
@@ -110,10 +112,24 @@ export default async function GuidePage({ params }: Props) {
 
         {guide.coverImage && (
           <figure className="container cover-stage">
-            {/* Admin-configured R2/custom domains cannot be enumerated at build time. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img className="cover" src={guide.coverImage.publicUrl} srcSet={imageSrcSet(guide.coverImage)} sizes="(max-width: 1212px) calc(100vw - 2rem), 1180px" alt={guide.coverImage.alt} fetchPriority="high" decoding="async" />
-            <figcaption><a className="cover-original" href={guide.coverImage.publicUrl} target="_blank" rel="noopener noreferrer">查看封面原图（新窗口） <span aria-hidden="true">↗</span></a></figcaption>
+            <div className="cover-frame">
+              {/* Admin-configured R2/custom domains cannot be enumerated at build time. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                className="cover"
+                src={guide.coverImage.publicUrl}
+                srcSet={imageSrcSet(guide.coverImage)}
+                sizes="(max-width: 1232px) calc(100vw - 2rem), 1176px"
+                alt={guide.coverImage.alt}
+                fetchPriority="high"
+                decoding="async"
+              />
+            </div>
+            <figcaption>
+              <a className="cover-original" href={guide.coverImage.publicUrl} target="_blank" rel="noopener noreferrer">
+                查看封面原图（新窗口） <span aria-hidden="true">↗</span>
+              </a>
+            </figcaption>
           </figure>
         )}
 
@@ -261,9 +277,10 @@ export default async function GuidePage({ params }: Props) {
             </div>
           </div>
         </article>
-        <footer className="site-footer container"><span>旅行卡片 · 让攻略更清晰</span><span>资料仅供出行前参考</span></footer>
       </main>
-    </>
+
+      <SiteFooter />
+    </div>
   );
 }
 

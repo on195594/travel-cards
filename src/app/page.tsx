@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { GuideSearch } from "@/components/guide-search";
+import { SiteFooter } from "@/components/site-footer";
 import { listPublishedDestinations, listPublishedGuides } from "@/lib/guides";
 
 export const dynamic = "force-dynamic";
@@ -28,11 +29,7 @@ export default async function Home({ searchParams }: Props) {
   return (
     <div className="home-layout">
       <GuideSearch key={query} initialGuides={guides} initialQuery={query} initialSearchFailed={searchFailed} destinations={destinations} />
-
-      <footer className="site-footer container">
-        <span>旅行卡片 · 让攻略更清晰</span>
-        <span>资料仅供出行前参考</span>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

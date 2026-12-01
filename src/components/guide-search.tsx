@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { GuideSummary } from "@/lib/guides/schema";
 import { guideSummarySchema } from "@/lib/guides/schema";
 import Link from "next/link";
-import { ContourArt } from "@/components/contour-art";
+import { AtlasGridArt } from "@/components/atlas-grid-art";
 import { GuideCard } from "@/components/guide-card";
 import { SiteHeader } from "@/components/site-header";
 
@@ -110,70 +110,80 @@ export function GuideSearch({ initialGuides, initialQuery = "", initialSearchFai
 
   return (
     <>
-      <div className="masthead">
+      <div className="site-bar">
         <div className="container">
           <SiteHeader label="快捷导航">
             <Link className="nav-link" href="/admin/guides">管理内容</Link>
           </SiteHeader>
         </div>
       </div>
-      <main id="main-content" className="home-main" tabIndex={-1}>
-        <section className="masthead home-hero" id="guides" aria-labelledby="home-hero-title">
-          <ContourArt />
-          <div className="container home-hero-inner">
-            <h1 id="home-hero-title" className="display-title">下一站，去哪里？</h1>
-            <p className="hero-lede">从目的地出发，找到清晰的逐日行程与实用建议。最近攻略覆盖 {destinations.length} 个目的地。</p>
 
-            <div className="search-box" role="search" aria-label="攻略搜索">
-              <svg className="search-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
-              <input
-                ref={searchInput}
-                className="search-input"
-                type="search"
-                value={query}
-                onChange={(e) => changeQuery(e.target.value)}
-                placeholder="搜索目的地或关键词"
-                aria-label="搜索攻略"
-                aria-controls="guide-results"
-                maxLength={200}
-              />
-              {query && (
-                <button
-                  className="search-clear-btn"
-                  type="button"
-                  onClick={handleClear}
-                  aria-label="清除搜索关键词"
-                >
-                  ✕
-                </button>
-              )}
+      <main id="main-content" className="home-main" tabIndex={-1}>
+        <section className="home-masthead" id="guides" aria-labelledby="home-hero-title">
+          <AtlasGridArt className="atlas-art atlas-art-light" />
+          <div className="container masthead-inner">
+            <div className="masthead-top">
+              <div>
+                <h1 id="home-hero-title" className="display-title">逐日旅行路书</h1>
+                <p className="masthead-lede">按目的地查找已核对的中文行程、离线轨迹与出行建议，覆盖 {destinations.length} 个目的地。</p>
+              </div>
+
+              <div className="search-box" role="search" aria-label="攻略搜索">
+                <svg className="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <circle cx="10.5" cy="10.5" r="6.5" />
+                  <path d="m16 16 4.5 4.5" />
+                </svg>
+                <input
+                  ref={searchInput}
+                  className="search-input"
+                  type="search"
+                  value={query}
+                  onChange={(e) => changeQuery(e.target.value)}
+                  placeholder="搜索目的地或关键词"
+                  aria-label="搜索攻略"
+                  aria-controls="guide-results"
+                  maxLength={200}
+                />
+                {query && (
+                  <button
+                    className="search-clear-btn"
+                    type="button"
+                    onClick={handleClear}
+                    aria-label="清除搜索关键词"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
             </div>
 
             {destinations.length > 0 && (
-              <div className="destination-tabs" role="group" aria-label="目的地快捷搜索">
-                <button
-                  type="button"
-                  className="destination-tab"
-                  onClick={() => handleChipSelect("")}
-                  aria-pressed={!searching}
-                >
-                  全部路线
-                </button>
-                {destinations.map((dest) => {
-                  const isActive = query.trim().toLowerCase() === dest.toLowerCase();
-                  return (
-                    <button
-                      key={dest}
-                      type="button"
-                      className="destination-tab"
-                      onClick={() => handleChipSelect(dest)}
-                      aria-pressed={isActive}
-                      title={dest}
-                    >
-                      {dest}
-                    </button>
-                  );
-                })}
+              <div className="destination-rail-band">
+                <div className="destination-tabs" role="group" aria-label="目的地快捷搜索">
+                  <button
+                    type="button"
+                    className="destination-tab"
+                    onClick={() => handleChipSelect("")}
+                    aria-pressed={!searching}
+                  >
+                    全部路线
+                  </button>
+                  {destinations.map((dest) => {
+                    const isActive = query.trim().toLowerCase() === dest.toLowerCase();
+                    return (
+                      <button
+                        key={dest}
+                        type="button"
+                        className="destination-tab"
+                        onClick={() => handleChipSelect(dest)}
+                        aria-pressed={isActive}
+                        title={dest}
+                      >
+                        {dest}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

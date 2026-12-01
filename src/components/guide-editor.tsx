@@ -538,7 +538,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     <>
       <header className="admin-header">
         <div>
-          <a href="/admin/guides">← 攻略列表</a>
+          <a className="back-link" href="/admin/guides">← 攻略列表</a>
           <h1>{saved ? "编辑攻略" : "新建攻略"}</h1>
           {saved && <p><span className={`status ${saved.status}`}>{saved.status === "published" ? "已发布" : "草稿"}</span> · 版本 {saved.revision}</p>}
           {dirty && <p className="hint">有未保存的修改</p>}
@@ -908,17 +908,17 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
               <p>可上传 GPX/KML 路线航迹或 PDF 导览文档供用户在攻略详情页下载。</p>
             </div>
             {draft.attachments && draft.attachments.length > 0 && (
-              <ul className="attachments-list" style={{ marginBottom: "1rem" }}>
+              <ul className="attachments-list">
                 {draft.attachments.map((att, index) => (
-                  <li className="attachment-card" key={att.id || index} style={{ alignItems: "flex-start" }}>
-                    <div className="attachment-info" style={{ flex: 1, minWidth: "240px" }}>
+                  <li className="attachment-card" key={att.id || index}>
+                    <div className="attachment-info">
                       <div className="attachment-header">
                         <span className={`attachment-badge badge-${att.type}`}>
                           {att.type.toUpperCase()}
                         </span>
                         <span className="attachment-size">{formatFileSize(att.size)}</span>
                       </div>
-                      <label style={{ marginBlock: ".4rem 0" }}>
+                      <label className="attachment-field">
                         附件名称
                         <input
                           type="text"
@@ -948,7 +948,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
                           placeholder="例如：秦岭分水岭一日亲子线.gpx"
                         />
                       </label>
-                      <label style={{ marginBlock: ".4rem 0" }}>
+                      <label className="attachment-field">
                         路线与资料说明（选填）
                         <input
                           type="text"
@@ -970,11 +970,10 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
                       </label>
                     </div>
                     <button
-                      className="text-button"
+                      className="text-button attachment-remove"
                       type="button"
                       disabled={busy || unknownWrite}
                       onClick={() => field("attachments", draft.attachments?.filter((_, i) => i !== index) ?? [])}
-                      style={{ marginTop: "1.8rem" }}
                     >
                       移除附件
                     </button>
@@ -1006,9 +1005,8 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
         </form>
 
         <aside className="panel preview" aria-labelledby="preview-title">
-          <p className="eyebrow">实时预览</p>
           <h2 id="preview-title">{draft.title || "未命名攻略"}</h2>
-          <p>{draft.destination || "目的地"} · {draft.days} 天</p>
+          <p className="preview-meta">{draft.destination || "目的地"} · {draft.days} 天</p>
           {draft.coverImage?.publicUrl && (
             <img src={draft.coverImage.publicUrl} alt={draft.coverImage.alt || "封面预览（尚未填写替代文本）"} />
           )}

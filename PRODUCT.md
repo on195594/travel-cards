@@ -53,7 +53,7 @@ Travel Cards 是供人和 AI 协作维护的中文旅行攻略工作台。让攻
 
 ## Brand Commitments
 
-沿用 Travel Cards／旅行卡片名称，界面及攻略内容使用中文。视觉系统按所有者要求重做为“路书”方向（雾纸底、松墨刊头与等高线、朱砂强调，见 `docs/frontend.md`）；没有新的宣传口号。
+沿用 Travel Cards／旅行卡片名称，界面及攻略内容使用中文。视觉系统重做为“晴空图志（Alpine Cobalt Atlas）”方向（晴空画廊白、深海蓝墨刊头与画框、阿尔卑斯钴蓝强调，见 `docs/frontend.md`）；没有新的宣传口号。
 
 ## Evidence on Hand
 
