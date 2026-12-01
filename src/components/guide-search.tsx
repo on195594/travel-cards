@@ -3,7 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { GuideSummary } from "@/lib/guides/schema";
 import { guideSummarySchema } from "@/lib/guides/schema";
+import Link from "next/link";
+import { ContourArt } from "@/components/contour-art";
 import { GuideCard } from "@/components/guide-card";
+import { SiteHeader } from "@/components/site-header";
 
 type Props = {
   initialGuides: GuideSummary[];
@@ -103,116 +106,118 @@ export function GuideSearch({ initialGuides, initialQuery = "", initialSearchFai
     syncUrl(next);
   }
 
+  const searching = Boolean(query.trim());
+
   return (
-    <div className="guide-search-flow" id="guides">
-      <section className="home-hero-compact" aria-labelledby="home-hero-title">
-        <div className="hero-compact-header">
-          <div className="hero-text-col">
-            <p className="eyebrow">旅行灵感 · 实用攻略</p>
-            <h1 id="home-hero-title" className="hero-compact-title">
-              下一站，<em>去哪里？</em>
-            </h1>
-            <p className="hero-compact-lede">
-              从目的地出发，找到清晰的逐日行程与实用建议。
-            </p>
-          </div>
-
-          <p className="collection-note">{destinations.length} 个目的地 · 慢慢探索</p>
+    <>
+      <div className="masthead">
+        <div className="container">
+          <SiteHeader label="快捷导航">
+            <Link className="nav-link" href="/admin/guides">管理内容</Link>
+          </SiteHeader>
         </div>
+      </div>
+      <main id="main-content" className="home-main" tabIndex={-1}>
+        <section className="masthead home-hero" id="guides" aria-labelledby="home-hero-title">
+          <ContourArt />
+          <div className="container home-hero-inner">
+            <h1 id="home-hero-title" className="display-title">下一站，去哪里？</h1>
+            <p className="hero-lede">从目的地出发，找到清晰的逐日行程与实用建议。最近攻略覆盖 {destinations.length} 个目的地。</p>
 
-        <div className="search-filter-dock">
-          <div className="search-box" role="search" aria-label="攻略搜索">
-            <svg className="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
-            <input
-              ref={searchInput}
-              className="search-input"
-              type="search"
-              value={query}
-              onChange={(e) => changeQuery(e.target.value)}
-              placeholder="搜索目的地或关键词"
-              aria-label="搜索攻略"
-              aria-controls="guide-results"
-              maxLength={200}
-            />
-            {query && (
-              <button
-                className="search-clear-btn"
-                type="button"
-                onClick={handleClear}
-                aria-label="清除搜索关键词"
-              >
-                ✕
-              </button>
+            <div className="search-box" role="search" aria-label="攻略搜索">
+              <svg className="search-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
+              <input
+                ref={searchInput}
+                className="search-input"
+                type="search"
+                value={query}
+                onChange={(e) => changeQuery(e.target.value)}
+                placeholder="搜索目的地或关键词"
+                aria-label="搜索攻略"
+                aria-controls="guide-results"
+                maxLength={200}
+              />
+              {query && (
+                <button
+                  className="search-clear-btn"
+                  type="button"
+                  onClick={handleClear}
+                  aria-label="清除搜索关键词"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+
+            {destinations.length > 0 && (
+              <div className="destination-tabs" role="group" aria-label="目的地快捷搜索">
+                <button
+                  type="button"
+                  className="destination-tab"
+                  onClick={() => handleChipSelect("")}
+                  aria-pressed={!searching}
+                >
+                  全部路线
+                </button>
+                {destinations.map((dest) => {
+                  const isActive = query.trim().toLowerCase() === dest.toLowerCase();
+                  return (
+                    <button
+                      key={dest}
+                      type="button"
+                      className="destination-tab"
+                      onClick={() => handleChipSelect(dest)}
+                      aria-pressed={isActive}
+                      title={dest}
+                    >
+                      {dest}
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
+        </section>
 
-          {destinations.length > 0 && (
-            <div className="destination-chips" role="group" aria-label="目的地快捷搜索">
-              <button
-                type="button"
-                className={`chip ${!query.trim() ? "active" : ""}`}
-                onClick={() => handleChipSelect("")}
-                aria-pressed={!query.trim()}
-              >
-                全部路线
-              </button>
-              {destinations.map((dest) => {
-                const isActive = query.trim().toLowerCase() === dest.toLowerCase();
-                return (
-                  <button
-                    key={dest}
-                    type="button"
-                    className={`chip ${isActive ? "active" : ""}`}
-                    onClick={() => handleChipSelect(dest)}
-                    aria-pressed={isActive}
-                  >
-                    {dest}
-                  </button>
-                );
-              })}
+        <section className="container guide-feed" id="guide-results" aria-labelledby="guide-list-title">
+          <div className="feed-head">
+            <h2 id="guide-list-title">{searching ? "搜索结果" : "全部旅行攻略"}</h2>
+            <span className="section-count" role="status" aria-atomic="true">
+              {searchStatus === "pending" ? "正在搜索…"
+                : searchStatus === "error" ? "搜索暂时不可用"
+                : searchStatus === "success" && searching ? `找到 ${filtered.length} 篇攻略`
+                : `共 ${filtered.length} 篇攻略`}
+            </span>
+          </div>
+
+          {searchStatus === "error" && (
+            <div className="empty">
+              <p className="error" role="alert">未能完成搜索，请重试。</p>
+              <p className="hint">{filtered.length ? `下方仅展示已加载攻略中的 ${filtered.length} 项匹配，可能不完整。` : "已加载的攻略中没有匹配项，其他结果暂时无法查询。"}</p>
+              <button type="button" onClick={() => { setRemoteSearch(undefined); setAttempt((value) => value + 1); }}>重新搜索</button>
             </div>
           )}
-        </div>
-      </section>
+          {searchStatus === "pending" && filtered.length > 0 && <p className="hint">正在查询，下方暂为已加载攻略中的匹配。</p>}
 
-      <section className="guide-feed-section" id="guide-results" aria-labelledby="guide-list-title">
-        <div className="feed-meta-row">
-          <h2 id="guide-list-title" className="feed-title">{query.trim() ? "搜索结果" : "发现旅行攻略"}</h2>
-          <span className="section-count" role="status" aria-atomic="true">
-            {searchStatus === "pending" ? "正在搜索…"
-              : searchStatus === "error" ? "搜索暂时不可用"
-              : searchStatus === "success" && query.trim() ? `找到 ${filtered.length} 篇攻略`
-              : `共 ${filtered.length} 篇攻略`}
-          </span>
-        </div>
-
-        {searchStatus === "error" && (
-          <div className="empty search-empty">
-            <p className="error" role="alert">未能完成搜索，请重试。</p>
-            <p className="hint">{filtered.length ? `下方仅展示已加载攻略中的 ${filtered.length} 项匹配，可能不完整。` : "已加载的攻略中没有匹配项，其他结果暂时无法查询。"}</p>
-            <button className="secondary" type="button" onClick={() => { setRemoteSearch(undefined); setAttempt((value) => value + 1); }}>重新搜索</button>
-          </div>
-        )}
-        {searchStatus === "pending" && filtered.length > 0 && <p className="hint">正在查询，下方暂为已加载攻略中的匹配。</p>}
-
-        {filtered.length ? (
-          <div className="grid">
-            {filtered.map((guide, index) => (
-              <GuideCard key={guide.id} guide={guide} priority={index === 0} />
-            ))}
-          </div>
-        ) : searchStatus === "error" || searchStatus === "pending" ? null : !query.trim() ? (
-          <div className="empty"><h3>旅程正在准备中</h3><p>暂时没有已发布攻略，稍后再来发现新的目的地。</p></div>
-        ) : (
-          <div className="empty search-empty">
-            <p>未找到与“<strong>{query}</strong>”相关的旅行攻略。</p>
-            <p className="hint">试试城市名称，或换一个简短的关键词。</p>
-            <button className="button secondary" type="button" onClick={handleClear}>
-              清除搜索关键词
-            </button>
-          </div>
-        )}
-      </section>
-    </div>
+          {filtered.length ? (
+            <div className={filtered.length >= 3 ? "grid grid-featured" : "grid"}>
+              {filtered.map((guide, index) => (
+                <GuideCard key={guide.id} guide={guide} priority={index === 0} featured={index === 0 && filtered.length >= 3} />
+              ))}
+            </div>
+          ) : searchStatus === "error" || searchStatus === "pending" ? null : !searching ? (
+            <div className="empty"><h3>旅程正在准备中</h3><p>暂时没有已发布攻略，稍后再来发现新的目的地。</p></div>
+          ) : (
+            <div className="empty">
+              <p>未找到与“<strong>{query}</strong>”相关的旅行攻略。</p>
+              <p className="hint">试试城市名称，或换一个简短的关键词。</p>
+              <button type="button" onClick={handleClear}>
+                清除搜索关键词
+              </button>
+            </div>
+          )}
+        </section>
+      </main>
+    </>
   );
 }

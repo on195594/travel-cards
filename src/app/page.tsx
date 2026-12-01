@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { GuideSearch } from "@/components/guide-search";
 import { listPublishedDestinations, listPublishedGuides } from "@/lib/guides";
-import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
@@ -28,23 +27,7 @@ export default async function Home({ searchParams }: Props) {
   const searchFailed = guideResult.status === "rejected" || destinationResult.status === "rejected";
   return (
     <div className="home-layout">
-      <header className="site-header">
-        <div className="container site-header-inner">
-          <Link className="brand" href="/" aria-label="旅行卡片首页">
-            <strong>旅行卡片</strong>
-            <span>TRAVEL CARDS</span>
-          </Link>
-          <nav className="header-nav" aria-label="快捷导航">
-            <Link className="nav-link" href="/admin/guides">
-              管理内容 <span aria-hidden="true">↗</span>
-            </Link>
-          </nav>
-        </div>
-      </header>
-
-      <main id="main-content" className="container home-main">
-        <GuideSearch key={query} initialGuides={guides} initialQuery={query} initialSearchFailed={searchFailed} destinations={destinations} />
-      </main>
+      <GuideSearch key={query} initialGuides={guides} initialQuery={query} initialSearchFailed={searchFailed} destinations={destinations} />
 
       <footer className="site-footer container">
         <span>旅行卡片 · 让攻略更清晰</span>

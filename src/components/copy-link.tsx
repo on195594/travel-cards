@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-export function CopyLink() {
+export function CopyLink({ primary = false }: { primary?: boolean }) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -36,6 +36,6 @@ export function CopyLink() {
     }
   }
 
-  return <button className="secondary" type="button" onClick={copy}>{copied ? "已复制公开链接" : "复制公开链接"}</button>;
+  return <button className={primary ? undefined : "secondary"} type="button" onClick={copy} aria-live="polite">{copied ? "已复制公开链接" : "复制公开链接"}</button>;
 }
 

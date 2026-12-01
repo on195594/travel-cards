@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { getImageOrigin, getSiteOrigin } from "@/lib/env";
 import "./globals.css";
 
@@ -32,7 +31,6 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body>
         <a className="skip-link" href="#main-content">跳到主要内容</a>
         {children}
-        <ThemeToggle />
       </body>
     </html>
   );
