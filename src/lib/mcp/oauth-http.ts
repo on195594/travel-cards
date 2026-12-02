@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import OAuth2Server from "@node-oauth/oauth2-server";
-import { auth } from "@/auth";
 import { assertAdminOrToken, safeTokenCompare, type AdminActor } from "@/lib/admin";
 import { AI_GUIDE_SCOPES } from "@/lib/capabilities";
 import { getAuthEnv } from "@/lib/env";
@@ -12,7 +11,25 @@ export const OAUTH_HEADERS = { ...PUBLIC_NO_STORE_HEADERS, Pragma: "no-cache", "
 export function oauthDisabled() {
   return process.env.MCP_OAUTH_ENABLED !== "true" ? Response.json({ error: "not_found" }, { status: 404, headers: OAUTH_HEADERS }) : null;
 }
-export { mcpAllowedOrigins, mcpCorsHeaders as oauthCorsHeaders } from "@/lib/mcp/cors";
+export function mcpAllowedOrigins(): string[] {
+  const selfOrigin = new URL(getMcpResource()).origin;
+  const extra = (process.env.MCP_ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  return Array.from(new Set([selfOrigin, "https://gemini.google.com", ...extra]));
+}
+
+export function mcpCorsHeaders(request: Request, methods: string[] = ["GET", "POST", "HEAD", "OPTIONS"]): Record<string, string> {
+  const origin = request.headers.get("origin");
+  if (!origin || !mcpAllowedOrigins().includes(origin)) return {};
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Methods": methods.join(", "),
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Accept",
+    "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Protocol-Version, Retry-After",
+    "Access-Control-Max-Age": "86400",
+    Vary: "Origin",
+  };
+}
+export { mcpCorsHeaders as oauthCorsHeaders };
 export function oauthRedirect(url: string) {
   const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${encodeURI(url)}"><title>Connecting...</title></head><body><p>正在跳转... <a href="${encodeURI(url)}">如果未自动跳转请点击此处</a></p><script>window.location.replace(${JSON.stringify(url)});</script></body></html>`;
   return new Response(html, { status: 303, headers: { ...OAUTH_HEADERS, "Content-Type": "text/html; charset=utf-8", Location: url } });
@@ -32,9 +49,9 @@ export function oauthError(error: unknown, extraHeaders?: Record<string, string>
   const headers = code === "invalid_client" && status === 401 ? { ...baseHeaders, "WWW-Authenticate": 'Basic realm="Travel Cards"' } : baseHeaders;
   return Response.json({ error: code }, { status, headers });
 }
-export async function oauthAdmin(request: Request): Promise<AdminActor> {
+export function assertOAuthAdmin(session: Parameters<typeof assertAdminOrToken>[0], request: Request): AdminActor {
   // Deliberately ignore Authorization: the legacy admin Token cannot provide consent.
-  const actor = assertAdminOrToken(await auth(), null);
+  const actor = assertAdminOrToken(session, null);
   if (request.headers.get("origin") !== getAuthEnv().authOrigin) throw new HttpError(403, "access_denied", "Admin action requires the fixed server origin");
   return actor;
 }

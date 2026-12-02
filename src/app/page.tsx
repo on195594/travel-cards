@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { GuideSearch } from "@/components/guide-search";
 import { SiteFooter } from "@/components/site-footer";
-import { listPublishedDestinations, listPublishedGuides } from "@/lib/guides";
+import { listPublishedDestinations, listPublishedGuides } from "@/lib/guides/service";
 
 export const dynamic = "force-dynamic";
 

@@ -7,6 +7,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 target="HEAD"
 skip_tests=false
 allow_dirty=false
+build_only=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -18,11 +19,16 @@ while [[ $# -gt 0 ]]; do
       allow_dirty=true
       shift
       ;;
+    --build-only)
+      build_only=true
+      shift
+      ;;
     -h|--help)
       cat <<'EOF'
 Usage: ./scripts/deploy.sh [COMMIT|IMAGE] [OPTIONS]
 
 Options:
+  --build-only    Build and verify the release image, then exit without deploying
   --skip-tests    Skip pre-deploy isolated tests (test:oauth)
   --allow-dirty   Allow deploying even if git working tree has uncommitted changes
   -h, --help      Show this help message
@@ -50,6 +56,24 @@ done
 image=""
 image_id=""
 revision=""
+source_sha=""
+build_snapshot=""
+override_compose=""
+snapshot=""
+keep_snapshot=false
+
+cleanup() {
+  if [[ -n "$build_snapshot" ]]; then
+    rm -rf -- "$build_snapshot"
+  fi
+  if [[ -n "$override_compose" ]]; then
+    rm -f -- "$override_compose"
+  fi
+  if [[ "$keep_snapshot" == false && -n "$snapshot" ]]; then
+    rm -rf -- "$snapshot"
+  fi
+}
+trap cleanup EXIT
 
 if git rev-parse --verify "${target}^{commit}" >/dev/null 2>&1; then
   revision="$(git rev-parse --verify "${target}^{commit}")"
@@ -64,7 +88,17 @@ if git rev-parse --verify "${target}^{commit}" >/dev/null 2>&1; then
     printf 'Release image %s already exists, reusing.\n' "$image"
   else
     printf 'Building immutable release image for %s...\n' "$revision"
-    ./scripts/build-release.sh "$revision"
+    build_snapshot="$(mktemp -d "${TMPDIR:-/tmp}/travel-cards-release.XXXXXXXX")"
+    git archive --format=tar "$revision" > "$build_snapshot/source.tar"
+    source_sha="$(sha256sum "$build_snapshot/source.tar" | cut -d ' ' -f 1)"
+    mkdir "$build_snapshot/source"
+    tar -xf "$build_snapshot/source.tar" -C "$build_snapshot/source"
+    docker build --iidfile "$build_snapshot/image.iid" \
+      --build-arg "SOURCE_REVISION=$revision" --build-arg "SOURCE_SHA256=$source_sha" \
+      --tag "$image" "$build_snapshot/source"
+    image_id="$(cat "$build_snapshot/image.iid")"
+    rm -rf -- "$build_snapshot"
+    build_snapshot=""
   fi
 elif docker image inspect "$target" >/dev/null 2>&1; then
   image="$target"
@@ -74,7 +108,9 @@ else
 fi
 
 # Resolve the mutable tag once; verify, test and deploy this exact image.
-image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+if [[ -z "$image_id" ]]; then
+  image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+fi
 actual_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image_id")"
 actual_sha="$(docker image inspect --format '{{ index .Config.Labels "win.keyi.travel-cards.source-sha256" }}' "$image_id")"
 if [[ ! "$actual_revision" =~ ^[0-9a-f]{40}$ ]] ||
@@ -84,10 +120,17 @@ if [[ ! "$actual_revision" =~ ^[0-9a-f]{40}$ ]] ||
   exit 1
 fi
 revision="$actual_revision"
-source_sha="$(git archive --format=tar "$revision" | sha256sum | cut -d ' ' -f 1)"
+if [[ -z "$source_sha" ]]; then
+  source_sha="$(git archive --format=tar "$revision" | sha256sum | cut -d ' ' -f 1)"
+fi
 if [[ "$actual_sha" != "$source_sha" ]]; then
   printf 'Error: Release image source archive SHA-256 does not match its Git revision.\n' >&2
   exit 1
+fi
+
+if [[ "$build_only" == true ]]; then
+  printf 'Built and verified release image %s (%s)\n' "$image" "$image_id"
+  exit 0
 fi
 
 if [[ "$skip_tests" != true ]]; then
@@ -101,7 +144,18 @@ edge_net="${EDGE_NETWORK:-nginx-network}"
 oauth_override="${MCP_OAUTH_ENABLED:-}"
 compose_cmd=(docker compose -p travel-cards -f docker-compose.yml)
 if [[ -n "$oauth_override" ]]; then
-  compose_cmd+=(-f docker-compose.production.yml)
+  if [[ "$oauth_override" != "true" && "$oauth_override" != "false" ]]; then
+    printf 'Error: MCP_OAUTH_ENABLED must be "true" or "false" when set.\n' >&2
+    exit 1
+  fi
+  override_compose="$(mktemp "${TMPDIR:-/tmp}/travel-cards-oauth-override.XXXXXXXX.yml")"
+  cat > "$override_compose" <<EOF
+services:
+  web:
+    environment:
+      MCP_OAUTH_ENABLED: "$oauth_override"
+EOF
+  compose_cmd+=(-f "$override_compose")
 fi
 
 for network in "$meemo_net" "$edge_net"; do
@@ -116,7 +170,7 @@ if [[ "$(docker inspect mongodb --format '{{.State.Running}}')" != true ]]; then
 fi
 
 new_compose() {
-  TRAVEL_CARDS_IMAGE="$image_id" MCP_OAUTH_ENABLED="${oauth_override:-false}" \
+  TRAVEL_CARDS_IMAGE="$image_id" \
   APP_PORT="$app_port" MEEMO_NETWORK="$meemo_net" EDGE_NETWORK="$edge_net" \
     "${compose_cmd[@]}" "$@"
 }
@@ -125,8 +179,6 @@ new_compose config --quiet
 # The rollback snapshot contains credentials; never print it or reuse new overrides.
 umask 077
 snapshot="$(mktemp -d "${TMPDIR:-/tmp}/travel-cards-rollback.XXXXXXXX")"
-keep_snapshot=false
-trap 'if [[ "$keep_snapshot" == false ]]; then rm -rf -- "$snapshot"; fi' EXIT
 old_image=""
 old_container="$(docker container ls --all --filter 'name=^/travel-cards-web-1$' --format '{{.ID}}')"
 if [[ -n "$old_container" ]]; then

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "@/lib/http";
 
 const mocks = vi.hoisted(() => ({ listPublishedGuides: vi.fn(), listPublishedDestinations: vi.fn() }));
-vi.mock("@/lib/guides", () => mocks);
+vi.mock("@/lib/guides/service", () => mocks);
 import Home from "@/app/page";
 
 afterEach(() => vi.resetAllMocks());

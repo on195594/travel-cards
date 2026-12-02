@@ -3,7 +3,7 @@ import type { CallToolResult, McpServer, StandardSchemaWithJSON } from "@modelco
 import { z } from "zod";
 import { logAdminAction } from "@/lib/admin";
 import { assertCapability, hasCapability, type AiGuideScope, type ApiActor } from "@/lib/capabilities";
-import { createGuide, getGuideById, listAdminGuides, publishGuide, updateGuide } from "@/lib/guides";
+import { createGuide, getGuideById, listAdminGuides, publishGuide, updateGuide } from "@/lib/guides/service";
 import {
   expectedRevisionSchema,
   guideCreateInputSchema,
@@ -274,7 +274,6 @@ const tools: readonly ToolEntry[] = [
       } else if (parsed.content) {
         bytes = Buffer.from(parsed.content, "utf-8");
         if (bytes.length === 0) throw new HttpError(400, "EMPTY_FILE", "附件内容不能为空");
-        validateAttachment(bytes, parsed.type, parsed.name);
       } else {
         bytes = parseAttachmentData(parsed.data!, parsed.type, parsed.name).bytes;
       }

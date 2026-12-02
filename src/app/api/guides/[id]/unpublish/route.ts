@@ -1,6 +1,6 @@
 import { requireCapability } from "@/auth";
 import { logAdminAction } from "@/lib/admin";
-import { unpublishGuide } from "@/lib/guides";
+import { unpublishGuide } from "@/lib/guides/service";
 import { jsonError, PRIVATE_NO_STORE_HEADERS, readJson } from "@/lib/http";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {

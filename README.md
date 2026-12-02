@@ -50,7 +50,7 @@ Mcp-Method: server/discover
 {"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
 ```
 
-协议细节见 [MCP 协议决定](./docs/decisions/2026-10-21-mcp-2026-migration.md)、[SDK 迁移方案](./docs/roadmaps/mcp-sdk-migration.md) 与 SPEC 3.3；Gemini 接入限制与排障见 [接入路线图](./docs/roadmaps/ai-client-integration.md)、[OAuth 排障](./docs/gemini-oauth-troubleshooting.md)。
+协议细节见 SPEC 3.3；Gemini 接入限制与待复验状态见 [接入路线图](./docs/roadmaps/ai-client-integration.md)。
 
 ## 部署
 
@@ -79,7 +79,7 @@ docker compose down            # 不会停止共用 MongoDB
 - `npm test`：Vitest 单元与集成（不要直接跑 `vitest`）
 - `npm run lint`、`npm run typecheck`、`npm run build`
 - `npm run verify`：上述全部 + `docker compose config`
-- `npm run test:http` / `test:oauth`：HTTP smoke 与 OAuth/MCP 闭环，可传 `TRAVEL_CARDS_TEST_IMAGE=<image>`
+- `npm run test:oauth`：HTTP smoke 与 OAuth/MCP 闭环，可传 `TRAVEL_CARDS_TEST_IMAGE=<image>`
 - `npm run test:recovery`：合成数据备份恢复，见 [backup-restore](./docs/backup-restore.md)
 - `node scripts/cleanup-orphaned-images.mjs`：R2 孤立文件扫描（默认 dry-run，`--execute` 执行）
 
@@ -89,7 +89,7 @@ docker compose down            # 不会停止共用 MongoDB
 
 - `src/app/`：页面与 Route Handlers
 - `src/lib/capabilities.ts`、`src/auth.ts`：能力矩阵与 `requireCapability`
-- `src/lib/mcp/`：工具注册（`guide-tools.ts`）、CORS、持久限流、OAuth 客户端、授权码与令牌（`/mcp` 由 `src/app/mcp/route.ts` 接入官方 SDK）（`access-grants.ts`）
-- `src/lib/guides/`：schema / repository / service；`src/lib/guides.ts` 为统一导出
+- `src/lib/mcp/`：工具注册（`guide-tools.ts`）、持久限流、OAuth 客户端、授权码、令牌及 CORS/HTTP 辅助（`/mcp` 由 `src/app/mcp/route.ts` 接入官方 SDK）
+- `src/lib/guides/`：schema / repository / service / navigation
 - `src/lib/storage/`：R2 上传、附件、公网图片／附件下载（逐跳 DNS 校验）
 - `scripts/`：发布、隔离测试、HTTP smoke、恢复演练、孤立文件清理、密码生成

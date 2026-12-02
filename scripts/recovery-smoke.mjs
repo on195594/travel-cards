@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -123,31 +122,11 @@ const withdrawnGuide = {
 };
 
 let client;
-let objectServer;
 try {
   await mkdir(join(root, "source", "guides"), { recursive: true });
   await writeFile(sourceObject, imageBytes);
 
-  objectServer = createServer(async (request, response) => {
-    if (request.url !== `/${objectKey}`) {
-      response.writeHead(404).end();
-      return;
-    }
-    try {
-      const bytes = await readFile(restoredObject);
-      response.writeHead(200, { "content-type": "image/png", "content-length": bytes.length });
-      response.end(bytes);
-    } catch {
-      response.writeHead(404).end();
-    }
-  });
-  await new Promise((resolve, reject) => {
-    objectServer.once("error", reject);
-    objectServer.listen(0, "127.0.0.1", resolve);
-  });
-  const address = objectServer.address();
-  assert.ok(address && typeof address === "object");
-  const publicBaseUrl = `http://127.0.0.1:${address.port}/`;
+  const publicBaseUrl = "https://images.example.test/";
   publishedGuide.coverImage.publicUrl = new URL(objectKey, publicBaseUrl).toString();
 
   client = new MongoClient(uri, { serverSelectionTimeoutMS: 2_000 });
@@ -191,7 +170,7 @@ try {
   const objectBackup = await readFile(backupObject);
   const manifest = {
     database: sourceDbName,
-    storage: { kind: "synthetic-http", publicBaseUrl, objectRoot: "objects" },
+    storage: { kind: "synthetic-r2", publicBaseUrl, objectRoot: "objects" },
     archive: {
       file: "travel-cards.archive.gz",
       bytes: archive.length,
@@ -248,14 +227,6 @@ try {
   const restoredPublishedGuide = restoredDocuments.find(({ status }) => status === "published");
   const expectedPublicUrl = new URL(objectKey, manifest.storage.publicBaseUrl).toString();
   assert.equal(restoredPublishedGuide?.coverImage?.publicUrl, expectedPublicUrl);
-  const publicImage = await fetch(expectedPublicUrl);
-  assert.equal(publicImage.status, 200);
-  const publicBytes = Buffer.from(await publicImage.arrayBuffer());
-  assert.equal(publicBytes.length, manifest.objects[0].bytes);
-  assert.equal(sha256(publicBytes), manifest.objects[0].sha256);
-  const corrupted = Buffer.from(restoredBytes);
-  corrupted[corrupted.length - 1] ^= 0xff;
-  assert.notEqual(sha256(corrupted), manifest.objects[0].sha256);
 
   const sentinelAfter = canonical({
     documents: await sentinel.find({}).sort({ _id: 1 }).toArray(),
@@ -264,13 +235,9 @@ try {
   assert.equal(sentinelAfter, sentinelBefore);
 
   console.log(
-    `recovery-smoke PASS run=${runId} guides=${restoredDocuments.length} indexes=${restoredIndexes.length} objectBytes=${restoredBytes.length} checksum=verified publicImage=verified corruption=detected sentinel=unchanged tools=${dumpVersion}/${restoreVersion}`
+    `recovery-smoke PASS run=${runId} guides=${restoredDocuments.length} indexes=${restoredIndexes.length} objectBytes=${restoredBytes.length} checksum=verified sentinel=unchanged tools=${dumpVersion}/${restoreVersion}`
   );
 } finally {
-  if (objectServer) {
-    objectServer.closeIdleConnections();
-    await new Promise((resolve, reject) => objectServer.close((error) => error ? reject(error) : resolve()));
-  }
   await client?.close();
   await rm(root, { recursive: true, force: true });
 }

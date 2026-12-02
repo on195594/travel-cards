@@ -1,7 +1,7 @@
 import { requireCapability } from "@/auth";
 import { logAdminAction } from "@/lib/admin";
 import { assertCapability } from "@/lib/capabilities";
-import { createGuide, listAdminGuides, listPublishedGuides } from "@/lib/guides";
+import { createGuide, listAdminGuides, listPublishedGuides } from "@/lib/guides/service";
 import { jsonError, PRIVATE_NO_STORE_HEADERS, PUBLIC_NO_STORE_HEADERS, readJson } from "@/lib/http";
 
 export const dynamic = "force-dynamic";

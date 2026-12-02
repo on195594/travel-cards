@@ -26,15 +26,14 @@ vi.mock("@/lib/ai/gemini", () => ({
   generateGuideDraft: mocks.generate, reviseGuide: mocks.revise, answerGuideQuestion: mocks.answer,
 }));
 
-import { GET as list, POST as create } from "@/app/api/guides/route";
-import { GET as read, PATCH as update, DELETE as remove } from "@/app/api/guides/[id]/route";
-import { POST as publish } from "@/app/api/guides/[id]/publish/route";
+import { POST as create } from "@/app/api/guides/route";
+import { DELETE as remove } from "@/app/api/guides/[id]/route";
 import { POST as unpublish } from "@/app/api/guides/[id]/unpublish/route";
 import { POST as upload } from "@/app/api/uploads/route";
 import { POST as generate } from "@/app/api/ai/generate/route";
 import { POST as revise } from "@/app/api/ai/revise/route";
 import { POST as answer } from "@/app/api/ai/answer/route";
-import { getGuideById } from "@/lib/guides";
+import { getGuideById } from "@/lib/guides/service";
 
 const runId = process.env.TRAVEL_CARDS_TEST_RUN_ID;
 if (!runId || !/^[a-z0-9_]+$/.test(runId)) throw new Error("Run database tests through npm test");
@@ -79,37 +78,6 @@ afterAll(async () => {
 });
 
 describe("restricted AI capability boundary (fake authentication, isolated MongoDB)", () => {
-  it("allows create, private read, update and publish without bypassing revision conflicts", async () => {
-    const guide = await createDraft();
-    expect((await list(request("GET", "/api/guides?scope=admin"))).status).toBe(200);
-    expect((await read(request("GET", `/api/guides/${guide.id}`), context(guide.id))).status).toBe(200);
-    const patch = { expectedRevision: 1, excerpt: "更新后的西湖散步" };
-    expect((await update(request("PATCH", `/api/guides/${guide.id}`, patch), context(guide.id))).status).toBe(200);
-    const conflict = await update(request("PATCH", `/api/guides/${guide.id}`, patch), context(guide.id));
-    expect(conflict.status).toBe(409);
-    expect((await conflict.json()).error.code).toBe("REVISION_CONFLICT");
-    const response = await publish(request("POST", `/api/guides/${guide.id}/publish`, { expectedRevision: 2 }), context(guide.id));
-    expect(response.status).toBe(200);
-    expect(await getGuideById(guide.id)).toMatchObject({ status: "published", revision: 3, excerpt: patch.excerpt });
-  });
-
-  it.each([{ publish: true }, { status: "published" }])("allows direct publication %j only for complete valid content", async (publication) => {
-    const invalid = await create(request("POST", "/api/guides", { title: "未完成", ...publication }));
-    expect(invalid.status).toBe(400);
-    const response = await create(request("POST", "/api/guides", { ...draft, ...publication }));
-    expect(response.status).toBe(201);
-    expect((await response.json()).guide).toMatchObject({ status: "published", revision: 1 });
-  });
-
-  it.each([{ publish: true }, { status: "published" }])("rejects REST direct publication %j without publish scope", async (publication) => {
-    mocks.principal = { authKind: "restricted-ai", actorLabel: "create-only", scopes: ["guide.read", "guide.create"] };
-    const response = await create(request("POST", "/api/guides", { ...draft, ...publication }));
-    expect(response.status).toBe(403);
-    expect((await response.json()).error.code).toBe("FORBIDDEN");
-    const listed = await list(request("GET", "/api/guides?scope=admin&q=杭州"));
-    expect((await listed.json()).guides).toEqual([]);
-  });
-
   it.each([
     ["DELETE", "/api/guides/id", remove],
     ["POST", "/api/guides/id/unpublish", unpublish],

@@ -62,11 +62,7 @@ wait_for_status() {
   done
   printf 'Timed out waiting for %s -> %s\n' "$path" "$expected" >&2
   if [[ -n "$app_container" ]]; then docker logs "$app_container" --tail 40 >&2; fi
-  python - "$log" <<'PY' >&2
-from pathlib import Path
-import sys
-print("\n".join(Path(sys.argv[1]).read_text().splitlines()[:160]))
-PY
+  head -n 160 "$log" >&2 || true
   return 1
 }
 

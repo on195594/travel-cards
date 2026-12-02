@@ -38,15 +38,12 @@ export function GuideSearch({ initialGuides, initialQuery = "", initialSearchFai
   const searchInput = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState(initialQuery);
   const [remoteSearch, setRemoteSearch] = useState<{ query: string; status: "success" | "error"; guides: GuideSummary[] } | undefined>({ query: initialQuery.trim(), status: initialSearchFailed ? "error" : "success", guides: initialGuides });
-  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const q = query.trim();
+    if (!q) syncUrl("");
     if (remoteSearch?.query === q) return;
-    if (!q && !initialQuery.trim()) {
-      syncUrl("");
-      return;
-    }
+    if (!q && !initialQuery.trim()) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       syncUrl(q);
@@ -68,7 +65,7 @@ export function GuideSearch({ initialGuides, initialQuery = "", initialSearchFai
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [attempt, initialGuides, initialQuery, query, remoteSearch]);
+  }, [initialGuides, initialQuery, query, remoteSearch]);
 
   const destinations = useMemo(() => {
     if (initialDestinations) return initialDestinations;
@@ -96,7 +93,6 @@ export function GuideSearch({ initialGuides, initialQuery = "", initialSearchFai
 
   function handleClear() {
     changeQuery("");
-    syncUrl("");
     searchInput.current?.focus();
   }
 
@@ -204,7 +200,7 @@ export function GuideSearch({ initialGuides, initialQuery = "", initialSearchFai
             <div className="empty">
               <p className="error" role="alert">未能完成搜索，请重试。</p>
               <p className="hint">{filtered.length ? `下方仅展示已加载攻略中的 ${filtered.length} 项匹配，可能不完整。` : "已加载的攻略中没有匹配项，其他结果暂时无法查询。"}</p>
-              <button type="button" onClick={() => { setRemoteSearch(undefined); setAttempt((value) => value + 1); }}>重新搜索</button>
+              <button type="button" onClick={() => setRemoteSearch(undefined)}>重新搜索</button>
             </div>
           )}
           {searchStatus === "pending" && filtered.length > 0 && <p className="hint">正在查询，下方暂为已加载攻略中的匹配。</p>}

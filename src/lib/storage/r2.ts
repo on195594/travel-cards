@@ -1,19 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { PutObjectCommand } from "@aws-sdk/client-s3";
 import sharp from "sharp";
-import { getR2Env } from "@/lib/env";
 import { HttpError } from "@/lib/http";
 import type { ImageUpload } from "@/lib/guides/schema";
+import { getConfiguredR2Env, getR2Client, startsWith } from "./r2-client";
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_MULTIPART_BYTES = MAX_FILE_BYTES + 64 * 1024;
 
 type ImageMime = "image/jpeg" | "image/png" | "image/webp";
 type ImageExtension = "jpg" | "png" | "webp";
-
-function startsWith(bytes: Uint8Array, signature: number[], offset = 0): boolean {
-  return signature.every((byte, index) => bytes[offset + index] === byte);
-}
 
 export function detectImageMime(bytes: Uint8Array): ImageMime | null {
   if (startsWith(bytes, [0xff, 0xd8, 0xff])) return "image/jpeg";
@@ -35,31 +31,9 @@ export function createImageObjectKey(extension: ImageExtension): string {
   return `guides/${randomUUID()}.${extension}`;
 }
 
-let client: S3Client | undefined;
-let clientEndpoint: string | undefined;
-
-function r2Client(endpoint: string, accessKeyId: string, secretAccessKey: string): S3Client {
-  if (!client || clientEndpoint !== endpoint) {
-    client = new S3Client({
-      region: "auto",
-      endpoint,
-      credentials: { accessKeyId, secretAccessKey },
-      requestChecksumCalculation: "WHEN_REQUIRED",
-      maxAttempts: 1,
-    });
-    clientEndpoint = endpoint;
-  }
-  return client;
-}
-
 export async function uploadImage(bytes: Uint8Array, declaredMime: string): Promise<ImageUpload> {
   const { mime, extension } = validateImage(bytes, declaredMime);
-  let env: ReturnType<typeof getR2Env>;
-  try {
-    env = getR2Env();
-  } catch {
-    throw new HttpError(500, "R2_CONFIGURATION_ERROR", "图片存储尚未配置");
-  }
+  const env = getConfiguredR2Env("图片存储尚未配置");
   const objectKey = createImageObjectKey(extension);
   const variants: NonNullable<ImageUpload["variants"]> = [];
   const objects = [{ objectKey, bytes, mime: mime as string }];
@@ -82,7 +56,8 @@ export async function uploadImage(bytes: Uint8Array, declaredMime: string): Prom
   const uploadAbort = new AbortController();
   const abortSignal = AbortSignal.any([uploadAbort.signal, AbortSignal.timeout(15_000)]);
   try {
-    await Promise.all(objects.map((object) => r2Client(env.endpoint, env.accessKeyId, env.secretAccessKey).send(new PutObjectCommand({
+    const client = getR2Client(env);
+    await Promise.all(objects.map((object) => client.send(new PutObjectCommand({
       Bucket: env.bucket,
       Key: object.objectKey,
       Body: object.bytes,

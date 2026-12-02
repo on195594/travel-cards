@@ -1,17 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { getR2Env } from "@/lib/env";
+import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { HttpError } from "@/lib/http";
+import { getConfiguredR2Env, getR2Client, startsWith } from "./r2-client";
 
 export const MAX_GPX_BYTES = 10 * 1024 * 1024; // 10 MiB
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024; // 20 MiB
 export const MAX_ATTACHMENT_MULTIPART_BYTES = MAX_ATTACHMENT_BYTES + 64 * 1024;
 
 export type AttachmentType = "gpx" | "kml" | "pdf" | "other";
-
-function startsWith(bytes: Uint8Array, signature: number[], offset = 0): boolean {
-  return signature.every((byte, index) => bytes[offset + index] === byte);
-}
 
 export function detectAttachmentType(bytes: Uint8Array, filename?: string): { type: AttachmentType; mime: string; extension: string } {
   // Check PDF magic bytes (%PDF)
@@ -59,35 +55,13 @@ export function validateAttachment(bytes: Uint8Array, declaredType?: AttachmentT
   return detected;
 }
 
-let client: S3Client | undefined;
-let clientEndpoint: string | undefined;
-
-function r2Client(endpoint: string, accessKeyId: string, secretAccessKey: string): S3Client {
-  if (!client || clientEndpoint !== endpoint) {
-    client = new S3Client({
-      region: "auto",
-      endpoint,
-      credentials: { accessKeyId, secretAccessKey },
-      requestChecksumCalculation: "WHEN_REQUIRED",
-      maxAttempts: 1,
-    });
-    clientEndpoint = endpoint;
-  }
-  return client;
-}
-
 export async function uploadAttachment(
   bytes: Uint8Array,
   filename: string,
   declaredType?: AttachmentType
 ): Promise<{ objectKey: string; publicUrl: string; size: number; type: AttachmentType }> {
   const { type, mime, extension } = validateAttachment(bytes, declaredType, filename);
-  let env: ReturnType<typeof getR2Env>;
-  try {
-    env = getR2Env();
-  } catch {
-    throw new HttpError(500, "R2_CONFIGURATION_ERROR", "对象存储尚未配置");
-  }
+  const env = getConfiguredR2Env("对象存储尚未配置");
 
   const objectKey = `attachments/${randomUUID()}.${extension}`;
   const safeFilename = filename.trim().replace(/[\r\n"]/g, "_") || `attachment.${extension}`;
@@ -98,7 +72,7 @@ export async function uploadAttachment(
   const uploadAbort = new AbortController();
   const abortSignal = AbortSignal.any([uploadAbort.signal, AbortSignal.timeout(20_000)]);
   try {
-    await r2Client(env.endpoint, env.accessKeyId, env.secretAccessKey).send(
+    await getR2Client(env).send(
       new PutObjectCommand({
         Bucket: env.bucket,
         Key: objectKey,

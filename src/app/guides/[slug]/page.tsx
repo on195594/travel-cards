@@ -9,7 +9,7 @@ import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { getSiteOrigin } from "@/lib/env";
 import { imageSrcSet } from "@/lib/storage/image-srcset";
-import { getPublishedGuideBySlug } from "@/lib/guides";
+import { getPublishedGuideBySlug } from "@/lib/guides/service";
 import { getDayDisplayTitle, getSectionId, sectionKindLabels } from "@/lib/guides/navigation";
 
 export const dynamic = "force-dynamic";

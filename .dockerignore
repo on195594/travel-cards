@@ -1,12 +1,11 @@
 node_modules
 .next
 .git
-.hermes
 .env*
 !.env.example
+.aws/
 coverage
 backups/
 *.log
 tmp/
 .playwright-mcp/
-.pi/

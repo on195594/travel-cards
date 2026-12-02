@@ -131,13 +131,13 @@ export async function findRegisteredMcpClient(clientId: unknown): Promise<Regist
   return Client.findOne({ clientId, expiresAt: { $gt: new Date() }, revokedAt: null }).lean();
 }
 
-export async function authorizeMcpClient(actor: ApiActor, clientId: string, scopes: AiGuideScope[]) {
+export async function authorizeMcpClient(actor: ApiActor, clientOrId: string | RegisteredMcpClient, scopes: AiGuideScope[]) {
   assertCapability(actor, "config.manage");
-  const client = await findRegisteredMcpClient(clientId);
+  const client = typeof clientOrId === "string" ? await findRegisteredMcpClient(clientOrId) : clientOrId;
   if (!client || !scopes.includes("guide.read") || scopes.some((scope) => !client.scopes.includes(scope))) {
     throw new HttpError(400, "invalid_client", "Client registration is not active");
   }
-  return Client.findOneAndUpdate({ clientId, expiresAt: { $gt: new Date() }, revokedAt: null }, {
+  return Client.findOneAndUpdate({ clientId: client.clientId, expiresAt: { $gt: new Date() }, revokedAt: null }, {
     $set: { authorizedAt: new Date() }, $addToSet: { authorizedScopes: { $each: scopes } },
   }, { returnDocument: "after" }).lean();
 }

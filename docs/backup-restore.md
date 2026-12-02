@@ -14,7 +14,7 @@ Travel Cards 与 Meemo 共用 MongoDB 服务，但只拥有其逻辑数据库 `t
 
 ## 隔离恢复演练（2026-10-27 已恢复）
 
-`fc5ebc1` 曾删除恢复验证；本轮已恢复 `scripts/recovery-smoke.mjs`，运行 `npm run test:recovery`。这项检查独立于 `npm test`、`verify` 和 `test:http`；通过不证明现有生产备份可恢复。
+`fc5ebc1` 曾删除恢复验证；本轮已恢复 `scripts/recovery-smoke.mjs`，运行 `npm run test:recovery`。这项检查独立于 `npm test`、`verify` 和 `test:oauth`；通过不证明现有生产备份可恢复。
 
 演练创建带标签的一次性 MongoDB 容器和唯一数据库；核验 run ID、容器标签、精确回环 URI/端口与数据库名，dump/restore 限定本次命名空间。当前验证：
 
@@ -22,9 +22,9 @@ Travel Cards 与 Meemo 共用 MongoDB 服务，但只拥有其逻辑数据库 `t
 - 部分唯一 slug 索引及公开列表排序索引能通过 `mongodump`/`mongorestore` 恢复；
 - 重复 slug 仍被拒绝，已撤回攻略不会出现在公开查询中；
 - 本次运行专用的 sentinel 数据库及其自定义索引保持不变；
-- 合成图片以真实字节完成备份和恢复，并校验大小与 SHA-256；manifest 记录合成 public base 映射，恢复后的 Guide URL 能读取这些字节，损坏副本无法通过校验。
+- 合成图片以真实字节完成备份和恢复，并校验大小与 SHA-256；manifest 记录合成 `publicBaseUrl` 与 `objectKey`，恢复后攻略记录的 `coverImage.publicUrl` 与该公开地址拼接结果一致。
 
-2026-10-27 实测通过：两篇合成攻略、4 个索引、68 字节图片；落盘归档与图片 SHA-256、公开图片读取、图片损坏检测及 sentinel 数据/索引保持均符合预期。演练结束清理临时归档、图片和测试容器，不读取 R2 凭证或访问 R2；只证明隔离恢复流程，不证明生产环境可恢复。
+实测覆盖两篇合成攻略、4 个索引、68 字节图片；演练结束清理临时归档、图片和测试容器，不读取 R2 凭证或访问 R2；只证明隔离恢复流程，不证明生产环境可恢复。
 
 ## 生产备份 manifest
 

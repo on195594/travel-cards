@@ -14,7 +14,7 @@ web
 
 Travel Cards 是供人和 AI 协作维护的中文旅行攻略工作台。让攻略从对话中的建议变为结构化、可修改、可分享的逐日行程，并保持清楚的权限与来源边界。
 
-成功标准是读者能找到并读懂攻略，管理员和授权 AI 能更新同一份内容。管理员及现有受信任自动化 Token 保留删除能力；受限 AI 身份不得删除或管理配置。权限、七个 MCP 工具、长效令牌及 OAuth 同意撤销已实现；正式 `/mcp` 已切换至官方 MCP SDK 并部署上线（运行 `b81a9e9`，仅支持 `2026-07-28` 现代协议，不再兼容旧握手）。真实 Gemini 的现代协议可用性仍待重新验收。访问令牌与客户端注册默认有效期为 100 × 365 天，并非无限期；管理员可随时撤销，不支持 refresh token。历史协议的 Gemini 网页/手机真实双端验收已由用户确认完成；图片与附件上传专项验收未单独确认，配置后台尚未实现。
+成功标准是读者能找到并读懂攻略，管理员和授权 AI 能更新同一份内容。管理员及现有受信任自动化 Token 保留删除能力；受限 AI 身份不得删除或管理配置。权限、七个 MCP 工具、长效令牌及 OAuth 同意撤销已实现；正式 `/mcp` 已切换至官方 MCP SDK 并部署上线（当前生产版本与运行状态以 [README](./README.md#当前状态) 为准，仅支持 `2026-07-28` 现代协议，不再兼容旧握手）。真实 Gemini 的现代协议可用性仍待重新验收；历史协议的 Gemini 网页/手机双端验收已由用户确认完成，图片与附件上传专项验收未单独确认，配置后台尚未实现。访问令牌与客户端注册默认有效期为 100 × 365 天，并非无限期；管理员可随时撤销，不支持 refresh token。
 
 ## Positioning
 
@@ -24,11 +24,9 @@ Travel Cards 是供人和 AI 协作维护的中文旅行攻略工作台。让攻
 
 - 已有 Next.js 应用、管理员后台、公开页面、MongoDB 持久化、R2 图片上传与服务端 Gemini 助手。
 - 路由边界：`/api/*` 是现有 REST API，正式 MCP 独立位于 `/mcp`；迁移旧 `/api/mcp` 后需重新授权，不保留业务别名。
-- 现有 Bearer API Token 接口保留；MCP 固定数据探针已部署，内部攻略工具、受限令牌与本地 OAuth/DCR/PKCE 已实现，业务 MCP 服务端已上线，真实 Gemini 双端验收已由用户确认完成，图片上传专项验收未单独确认，配置后台尚未实现。
-- Gemini 网页／手机 App 是首个验收目标，但客户端地区、账号及认证支持需单独验收，不能用 Gemini API 或 CLI 测试替代。
+- 现有 Bearer API Token 接口保留；MCP 固定数据探针、七个攻略/上传工具与本地 OAuth/DCR/PKCE 已实现上线，当前部署信息见 [README](./README.md#当前状态)。
+- Gemini 网页／手机 App 是首个验收目标，但客户端地区、账号及认证支持需单独验收，不能用 Gemini API 或 CLI 测试替代；历史双端验收不覆盖现代协议版本。
 - 产品契约以 `SPEC.md` 为准。
-- 当前生产运行镜像为 `b81a9e9`（2026-11-26 正式 `/mcp` 切换至官方 MCP SDK），已按[官方 MCP SDK 迁移方案](./docs/roadmaps/mcp-sdk-migration.md)终止双协议兼容，保留七个工具（含 `upload_image` 与 `upload_attachment`）、性能优化、路线轨迹徽章、实用卡片结构化与渐进式披露；运行证据集中在 README。下文“双端验收”仍描述历史客户端批次，不能作为现代协议版本的真实 Gemini 验收证明。
-- 2026-10-23 性能优化（响应式 WebP 衍生尺寸、首屏 SSR 搜索直出、MCP 鉴权关联查询合并与可选 limit/summary）已完成上线，真实 AGY 静态审查给出 APPROVE 且无阻塞项。
 
 ## Capabilities and Constraints
 
@@ -59,8 +57,8 @@ Travel Cards 是供人和 AI 协作维护的中文旅行攻略工作台。让攻
 
 - 实现：`src/app/`、`src/components/`、`src/lib/`。
 - 功能及安全契约：`SPEC.md`；入口、部署与验证：`README.md`；目录：`docs/README.md`。
-- 接入状态与下一步：`docs/roadmaps/ai-client-integration.md`；官方 SDK 迁移方案：`docs/roadmaps/mcp-sdk-migration.md`；认证与协议决定：`docs/decisions/`。
-- UI 技术事实：`docs/frontend.md`。历史审查与发布记录见 git 历史。
+- 接入状态与下一步：[接入路线图](./docs/roadmaps/ai-client-integration.md)。
+- UI 技术事实：[frontend](./docs/frontend.md)。历史审查、决策与发布记录见 git 历史。
 
 ## Product Principles
 

@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 import { getSiteOrigin } from "@/lib/env";
-import { listPublishedGuides } from "@/lib/guides";
+import { listPublishedGuides } from "@/lib/guides/service";
 
 export const dynamic = "force-dynamic";
 

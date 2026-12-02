@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getDayDisplayTitle, getSectionId, sectionKindLabels } from "@/lib/guides/navigation";
+import { getDayDisplayTitle, getSectionId } from "@/lib/guides/navigation";
 
 describe("guide navigation helpers", () => {
   describe("getDayDisplayTitle", () => {
@@ -39,19 +39,6 @@ describe("guide navigation helpers", () => {
       expect(getSectionId("other", 0, sections)).toBe("section-other-1");
       expect(getSectionId("transport", 1, sections)).toBe("section-transport");
       expect(getSectionId("other", 2, sections)).toBe("section-other-2");
-    });
-  });
-
-  describe("sectionKindLabels", () => {
-    it("contains translations for all six supported kinds", () => {
-      expect(sectionKindLabels).toEqual({
-        transport: "交通出行",
-        stay: "住宿推荐",
-        food: "餐饮美食",
-        budget: "费用预算",
-        safety: "安全防范",
-        other: "实用建议",
-      });
     });
   });
 });

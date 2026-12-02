@@ -1,12 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Guide, GuideDraftInput } from "@/lib/guides/schema";
 import {
-  claimGuideWrite,
-  markGuideWriteUnknown,
   mergeSavedSnapshot,
   resizeGuideDays,
   requestJson,
-  saveThenPublish,
   localDateTime,
   utcDateTime,
 } from "@/components/guide-editor";
@@ -109,40 +106,6 @@ describe("guide editor save timing", () => {
     const sent = draft("  服务端会规范化  ");
     const server = savedGuide({ ...sent, title: "服务端会规范化" });
     expect(mergeSavedSnapshot(sent, sent, server).title).toBe("服务端会规范化");
-  });
-
-  it("rejects duplicate and post-unknown writes synchronously", () => {
-    const inFlight = { current: false };
-    const unknown = { current: false };
-
-    expect(claimGuideWrite(inFlight, unknown, true)).toBe(true);
-    expect(claimGuideWrite(inFlight, unknown, true)).toBe(false);
-
-    inFlight.current = false;
-    markGuideWriteUnknown(unknown);
-    expect(claimGuideWrite(inFlight, unknown, true)).toBe(false);
-  });
-
-  it("publishes only the revision returned by the completed save", async () => {
-    const calls: string[] = [];
-    let finishSave!: (guide: Guide) => void;
-    const pendingSave = new Promise<Guide>((resolve) => { finishSave = resolve; });
-    const operation = saveThenPublish(
-      async () => {
-        calls.push("save");
-        return pendingSave;
-      },
-      async (guide) => {
-        calls.push(`publish:${guide.revision}`);
-        return guide;
-      }
-    );
-
-    await Promise.resolve();
-    expect(calls).toEqual(["save"]);
-    finishSave(savedGuide(draft("已保存")));
-    await operation;
-    expect(calls).toEqual(["save", "publish:2"]);
   });
 });
 

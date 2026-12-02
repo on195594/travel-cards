@@ -1,6 +1,6 @@
 import { requireAdminPage } from "@/auth";
 import { GuideEditor } from "@/components/guide-editor";
-import { getGuideById } from "@/lib/guides";
+import { getGuideById } from "@/lib/guides/service";
 
 export const dynamic = "force-dynamic";
 

@@ -63,26 +63,6 @@ export function mergeSavedSnapshot(
   return merged;
 }
 
-type BooleanRef = { current: boolean };
-
-export function claimGuideWrite(inFlight: BooleanRef, unknown: BooleanRef, blockOnUnknown: boolean) {
-  if (inFlight.current || (blockOnUnknown && unknown.current)) return false;
-  inFlight.current = true;
-  return true;
-}
-
-export function markGuideWriteUnknown(unknown: BooleanRef) {
-  unknown.current = true;
-}
-
-export async function saveThenPublish<T, R>(
-  save: () => Promise<T | undefined>,
-  publish: (saved: T) => Promise<R>
-): Promise<R | undefined> {
-  const saved = await save();
-  return saved === undefined ? undefined : publish(saved);
-}
-
 type ClientRequestResult<T> =
   | { kind: "ok"; data: T }
   | { kind: "error"; status: number; message: string }
@@ -268,7 +248,8 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     | { kind: "unknown" };
 
   function beginOperation(blockOnUnknownWrite = false) {
-    if (!claimGuideWrite(isSubmittingRef, unknownWriteRef, blockOnUnknownWrite)) return false;
+    if (isSubmittingRef.current || (blockOnUnknownWrite && unknownWriteRef.current)) return false;
+    isSubmittingRef.current = true;
     setBusy(true);
     setMessage(null);
     return true;
@@ -278,6 +259,11 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     isSubmittingRef.current = false;
     setBusy(false);
     setFreezeEditor(false);
+  }
+
+  function markUnknownWrite() {
+    unknownWriteRef.current = true;
+    setUnknownWrite(true);
   }
 
   async function request(url: string, options: RequestInit): Promise<GuideRequestResult> {
@@ -297,8 +283,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
   }
 
   async function markUnknown(operation: string, guideId?: string) {
-    markGuideWriteUnknown(unknownWriteRef);
-    setUnknownWrite(true);
+    markUnknownWrite();
     let observed = "";
     if (guideId) {
       try {
@@ -379,7 +364,8 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
 
     try {
       if (action === "publish") {
-        await saveThenPublish(() => saveSnapshot(false), applyTransition);
+        const current = await saveSnapshot(false);
+        if (current) await applyTransition(current);
       } else if (saved) {
         await applyTransition(saved);
       }
@@ -388,86 +374,87 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     }
   }
 
-  async function uploadCover(file: File | undefined) {
-    if (!file || !beginOperation()) return;
+  async function uploadAsset<T>(options: {
+    file: File | undefined;
+    endpoint: string;
+    appendFields?: (form: FormData, file: File) => void;
+    loadErrorMessage: string;
+    unknownMessage: string;
+    validate: (schemas: typeof import("@/lib/guides/schema"), value: unknown) => value is T;
+    onSuccess: (data: T) => void;
+  }) {
+    if (!options.file || !beginOperation()) return;
     try {
       const form = new FormData();
-      form.append("file", file);
+      form.append("file", options.file);
+      options.appendFields?.(form, options.file);
       const schemas = await import("@/lib/guides/schema").catch(() => undefined);
       if (!schemas) {
-        setMessage({ kind: "error", text: "图片上传组件加载失败，请重试。" });
-        return;
-      }
-      const result = await requestJson("/api/uploads", {
-        method: "POST",
-        body: form,
-      }, (value): value is ImageUpload => schemas.imageUploadSchema.safeParse(value).success, 60_000, true);
-      if (result.kind === "error") {
-        setMessage({ kind: "error", text: result.message });
-        return;
-      }
-      if (result.kind === "unknown") {
-        markGuideWriteUnknown(unknownWriteRef);
-        setUnknownWrite(true);
-        setMessage({ kind: "error", text: "图片上传结果未知，请勿直接重试；请先在对象存储中核对。" });
-        return;
-      }
-      setDraft((current) => ({
-        ...current,
-        coverImage: {
-          ...result.data,
-          alt: current.coverImage?.alt ?? "",
-        },
-      }));
-      setMessage({ kind: "success", text: "封面图片已上传；保存攻略后生效。" });
-    } finally {
-      finishOperation();
-    }
-  }
-
-  async function uploadAttachmentFile(file: File | undefined) {
-    if (!file || !beginOperation()) return;
-    try {
-      const form = new FormData();
-      form.append("file", file);
-      form.append("name", file.name);
-      const schemas = await import("@/lib/guides/schema").catch(() => undefined);
-      if (!schemas) {
-        setMessage({ kind: "error", text: "附件组件加载失败，请重试。" });
+        setMessage({ kind: "error", text: options.loadErrorMessage });
         return;
       }
       const result = await requestJson(
-        "/api/attachments",
-        {
-          method: "POST",
-          body: form,
-        },
-        (value): value is { attachment: GuideAttachment } =>
-          typeof value === "object" &&
-          value !== null &&
-          "attachment" in value &&
-          schemas.guideAttachmentSchema.safeParse((value as Record<string, unknown>).attachment).success,
+        options.endpoint,
+        { method: "POST", body: form },
+        (value): value is T => options.validate(schemas, value),
         60_000,
-        true
+        true,
       );
       if (result.kind === "error") {
         setMessage({ kind: "error", text: result.message });
         return;
       }
       if (result.kind === "unknown") {
-        markGuideWriteUnknown(unknownWriteRef);
-        setUnknownWrite(true);
-        setMessage({ kind: "error", text: "附件上传结果未知，请勿直接重试；请先在对象存储中核对。" });
+        markUnknownWrite();
+        setMessage({ kind: "error", text: options.unknownMessage });
         return;
       }
-      setDraft((current) => ({
-        ...current,
-        attachments: [...(current.attachments ?? []), result.data.attachment],
-      }));
-      setMessage({ kind: "success", text: "附件已上传；可修改名称与说明，保存攻略后生效。" });
+      options.onSuccess(result.data);
     } finally {
       finishOperation();
     }
+  }
+
+  async function uploadCover(file: File | undefined) {
+    await uploadAsset<ImageUpload>({
+      file,
+      endpoint: "/api/uploads",
+      loadErrorMessage: "图片上传组件加载失败，请重试。",
+      unknownMessage: "图片上传结果未知，请勿直接重试；请先在对象存储中核对。",
+      validate: (schemas, value): value is ImageUpload => schemas.imageUploadSchema.safeParse(value).success,
+      onSuccess: (image) => {
+        setDraft((current) => ({
+          ...current,
+          coverImage: {
+            ...image,
+            alt: current.coverImage?.alt ?? "",
+          },
+        }));
+        setMessage({ kind: "success", text: "封面图片已上传；保存攻略后生效。" });
+      },
+    });
+  }
+
+  async function uploadAttachmentFile(file: File | undefined) {
+    await uploadAsset<{ attachment: GuideAttachment }>({
+      file,
+      endpoint: "/api/attachments",
+      appendFields: (form, target) => form.append("name", target.name),
+      loadErrorMessage: "附件组件加载失败，请重试。",
+      unknownMessage: "附件上传结果未知，请勿直接重试；请先在对象存储中核对。",
+      validate: (schemas, value): value is { attachment: GuideAttachment } =>
+        typeof value === "object" &&
+        value !== null &&
+        "attachment" in value &&
+        schemas.guideAttachmentSchema.safeParse((value as Record<string, unknown>).attachment).success,
+      onSuccess: ({ attachment }) => {
+        setDraft((current) => ({
+          ...current,
+          attachments: [...(current.attachments ?? []), attachment],
+        }));
+        setMessage({ kind: "success", text: "附件已上传；可修改名称与说明，保存攻略后生效。" });
+      },
+    });
   }
 
   async function runAi(action: "generate" | "revise" | "answer", body: unknown) {

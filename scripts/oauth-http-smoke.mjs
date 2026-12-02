@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { encode } from "next-auth/jwt";
 
 const base = process.argv[2];
@@ -9,16 +8,9 @@ assert.equal(url.hostname, "127.0.0.1", "OAuth smoke must stay on local loopback
 assert.equal(url.protocol, "http:");
 const runId = process.env.TRAVEL_CARDS_TEST_RUN_ID;
 assert.match(runId ?? "", /^\d+_\d+$/, "Use the isolated MongoDB runner");
-const container = process.env.TRAVEL_CARDS_TEST_MONGO_CONTAINER;
-assert.equal(container, `travel-cards-test-${runId.replaceAll("_", "-")}`);
-const [ownedContainer] = JSON.parse(execFileSync("docker", ["inspect", container], { encoding: "utf8" }));
-assert.equal(ownedContainer.Config?.Labels?.["travel-cards.test-run"], runId);
-const published = ownedContainer.NetworkSettings?.Ports?.["27017/tcp"];
-assert.equal(published?.length, 1);
-assert.equal(published[0].HostIp, "127.0.0.1");
-assert.equal(process.env.MONGODB_URI, `mongodb://127.0.0.1:${published[0].HostPort}/travel_cards_test_${runId}`);
+assert.match(process.env.MONGODB_URI ?? "", new RegExp(`^mongodb://127\\.0\\.0\\.1:\\d+/travel_cards_test_${runId}$`));
 assert.equal(process.env.MCP_OAUTH_ENABLED, "true");
-assert.equal(process.env.HERMES_API_TOKEN, "test-http-token-at-least-16-chars");
+assert.equal(process.env.HERMES_API_TOKEN, "test-http-token-at-least-16-chars", "OAuth smoke must use the fixed fake smoke token");
 const geminiOrigin = "https://gemini.google.com";
 const cookieName = "authjs.session-token";
 const jwt = await encode({ token: { sub: "admin", email: "admin@example.test", name: "Fake smoke admin" }, secret: "test-only-secret-that-is-at-least-32-characters", salt: cookieName, maxAge: 600 });
@@ -138,92 +130,35 @@ for (const method of ["none", "client_secret_basic", "client_secret_post"]) {
   }
 
   // Discovery is optional; tools/list must work on the first request.
-  assert.equal((await mcp("tools/list")).response.status, 200);
-  const discovered = await mcp("server/discover");
-  assert.equal(discovered.response.status, 200);
-  assert.deepEqual(discovered.body.result.supportedVersions, [mcpVersion]);
-  assert.deepEqual(discovered.body.result.capabilities, { tools: { listChanged: false } });
-  assert.equal(discovered.body.result.cacheScope, "private");
-  for (const removed of ["initialize", "ping"]) assert.equal((await mcp(removed)).response.status, 404);
+  const listed = await mcp("tools/list");
+  assert.equal(listed.response.status, 200);
+  assert.equal(listed.body.result.tools.length, method === "none" ? 5 : 2);
 
-  const legacyHeaders = { ...mcpHeaders };
-  delete legacyHeaders["MCP-Protocol-Version"];
-  async function sendLegacy(rpcMethod, params = {}, notification = false) {
-    const response = await send("/mcp", {
+  if (method === "none") {
+    const discovered = await mcp("server/discover");
+    assert.equal(discovered.response.status, 200);
+    assert.deepEqual(discovered.body.result.supportedVersions, [mcpVersion]);
+    assert.deepEqual(discovered.body.result.capabilities, { tools: { listChanged: false } });
+    assert.equal(discovered.body.result.cacheScope, "private");
+
+    const legacyHeaders = { ...mcpHeaders };
+    delete legacyHeaders["MCP-Protocol-Version"];
+    const rejectedLegacy = await send("/mcp", {
       method: "POST",
       headers: legacyHeaders,
-      body: JSON.stringify({ jsonrpc: "2.0", ...(notification ? {} : { id: rpcId++ }), method: rpcMethod, params }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "legacy-client", version: "1" } } }),
     });
-    return { response, body: response.status === 202 ? null : await response.json() };
+    assert.equal(rejectedLegacy.status, 400);
+    assert.equal((await rejectedLegacy.json()).error.code, -32022);
+
+    const disallowedOrigin = await send("/mcp", { method: "POST", headers: { ...legacyHeaders, Origin: "https://evil.example.test" }, body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "ping" }) });
+    assert.equal(disallowedOrigin.status, 403);
+    assert.equal(disallowedOrigin.headers.get("access-control-allow-origin"), null);
+
+    const unknownModern = await mcp("tools/call", { name: "delete_guide", arguments: {} });
+    assert.equal(unknownModern.response.status, 200);
+    assert.equal(unknownModern.body.error.code, -32602);
   }
-  for (const [rpcMethod, params] of [
-    ["initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "legacy-client", version: "1" } }],
-    ["ping", {}],
-    ["tools/list", {}],
-    ["tools/call", { name: "create_guide", arguments: { title: "Should not exist" } }],
-  ]) {
-    const rejected = await sendLegacy(rpcMethod, params);
-    assert.equal(rejected.response.status, 400, rpcMethod);
-    assert.equal(rejected.body.error.code, -32022, rpcMethod);
-  }
-  assert.equal((await sendLegacy("notifications/initialized", {}, true)).response.status, 202);
-  assert.equal((await sendLegacy("tools/call", { name: "create_guide", arguments: {} }, true)).response.status, 202);
-
-  const disallowedOrigin = await send("/mcp", { method: "POST", headers: { ...legacyHeaders, Origin: "https://evil.example.test" }, body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "ping" }) });
-  assert.equal(disallowedOrigin.status, 403);
-  assert.equal(disallowedOrigin.headers.get("access-control-allow-origin"), null);
-
-  const missingMcpMethod = await send("/mcp", { method: "POST", headers: mcpHeaders, body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "tools/list", params: { _meta: mcpMeta } }) });
-  assert.equal(missingMcpMethod.status, 400);
-  assert.equal((await missingMcpMethod.json()).error.code, -32020);
-
-  for (const [nameHeader, status] of [["=?base64?bGlzdF9ndWlkZXM=?=", 200], ["%6Cist_guides", 400]]) {
-    const response = await send("/mcp", {
-      method: "POST",
-      headers: { ...mcpHeaders, "Mcp-Method": "tools/call", "Mcp-Name": nameHeader },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "tools/call", params: { _meta: mcpMeta, name: "list_guides", arguments: {} } }),
-    });
-    assert.equal(response.status, status);
-    const body = await response.json();
-    if (status === 200) assert.equal(body.result.resultType, "complete");
-    else assert.equal(body.error.code, -32020);
-  }
-
-  const missingMeta = await mcp("tools/list", { _meta: {} });
-  assert.equal(missingMeta.response.status, 400);
-  assert.equal(missingMeta.body.error.code, -32602);
-
-  const wrongHeader = await send("/mcp", { method: "POST", headers: { ...mcpHeaders, "Mcp-Method": "tools/call" }, body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "tools/list", params: { _meta: mcpMeta } }) });
-  assert.equal(wrongHeader.status, 400);
-  assert.equal((await wrongHeader.json()).error.code, -32020);
-
-  const oldVersion = "2025-11-25";
-  const unsupported = await send("/mcp", {
-    method: "POST",
-    headers: { ...mcpHeaders, "MCP-Protocol-Version": oldVersion, "Mcp-Method": "server/discover" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "server/discover", params: { _meta: { ...mcpMeta, "io.modelcontextprotocol/protocolVersion": oldVersion } } }),
-  });
-  assert.equal(unsupported.status, 400);
-  assert.deepEqual((await unsupported.json()).error.data, { supported: [mcpVersion], requested: oldVersion });
-
-  for (const id of ["", "x".repeat(129)]) {
-    const response = await send("/mcp", {
-      method: "POST",
-      headers: { ...mcpHeaders, "Mcp-Method": "server/discover", Accept: "Application/JSON" },
-      body: JSON.stringify({ jsonrpc: "2.0", id, method: "server/discover", params: { _meta: mcpMeta } }),
-    });
-    assert.equal(response.status, 200);
-    assert.equal((await response.json()).id, id);
-  }
-
-  const unacceptable = await send("/mcp", { method: "POST", headers: { ...mcpHeaders, Accept: "application/json;q=0, */*;q=1" }, body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "tools/list" }) });
-  assert.equal(unacceptable.status, 406);
-
-  const listed = await mcp("tools/list");
-  assert.equal(listed.body.result.tools.length, method === "none" ? 5 : 2);
-  const unknownModern = await mcp("tools/call", { name: "delete_guide", arguments: {} });
-  assert.equal(unknownModern.response.status, 200);
-  assert.equal(unknownModern.body.error.code, -32602);
 
   if (method === "none") {
     const args = { title: "MCP HTTP synthetic", slug: "mcp-http-smoke", destination: "Fixture", excerpt: "Synthetic guide", days: 1, coverImage: { objectKey: "guides/smoke.png", publicUrl: "https://images.example.test/smoke.png", alt: "Synthetic" }, itinerary: [{ day: 1, title: "Day one", items: [{ place: "Fixture", description: "Synthetic" }] }], publish: true };

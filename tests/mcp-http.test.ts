@@ -1,7 +1,8 @@
+import { createHash, randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST, GET, DELETE, OPTIONS } from "@/app/mcp/route";
-import { issueMcpAccessGrant, issueMcpOAuthAccessGrant } from "@/lib/mcp/access-grants";
+import { issueMcpOAuthAccessGrant } from "@/lib/mcp/access-grants";
 import { authorizeMcpClient, registerMcpClient, revokeMcpClient } from "@/lib/mcp/oauth-clients";
 import { consumeMcpToolCall, MCP_TOOL_CALLS_PER_MINUTE } from "@/lib/mcp/rate-limit";
 
@@ -174,10 +175,17 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
   });
 
   it("rejects bare internal, cross-resource, revoked, expired and unapproved grants", async () => {
-    const bare = await issueMcpAccessGrant(admin, { clientId: "bare-test-client", scopes: ["guide.read"] });
-    expect((await POST(request(bare.accessToken, rpc("tools/list")))).status).toBe(401);
-
     const linked = await grant();
+    const bareToken = `tc_mcp_${randomBytes(32).toString("base64url")}`;
+    await ownedDb().collection("mcp_access_grants").insertOne({
+      tokenHash: createHash("sha256").update(bareToken).digest("hex"),
+      clientId: "bare-test-client",
+      resource: origin + "/mcp",
+      scopes: ["guide.read"],
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    expect((await POST(request(bareToken, rpc("tools/list")))).status).toBe(401);
+
     await ownedDb().collection("mcp_access_grants").updateOne({ clientId: linked.clientId }, { $set: { resource: origin + "/api/mcp" } });
     expect((await POST(request(linked.accessToken, rpc("tools/list")))).status).toBe(401);
 
@@ -437,9 +445,12 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     expect(selfDeclaredAdmin.status).toBe(403);
 
     const creator = await grant(["guide.read", "guide.create"]);
-    const deniedPublish = await call(creator.accessToken, "create_guide", { ...draft, publish: true });
-    expect(deniedPublish.response.status).toBe(403);
-    expect(deniedPublish.response.headers.get("www-authenticate")).toContain('scope="guide.read guide.create guide.publish"');
+    for (const publication of [{ publish: true }, { status: "published" }]) {
+      const deniedPublish = await call(creator.accessToken, "create_guide", { ...draft, ...publication });
+      expect(deniedPublish.response.status).toBe(403);
+      expect(deniedPublish.response.headers.get("www-authenticate")).toContain('scope="guide.read guide.create guide.publish"');
+    }
+    expect(await ownedDb().collection("guides").countDocuments({ slug: draft.slug })).toBe(0);
 
     const uploader = await grant(["guide.read", "image.upload", "attachment.upload"]);
     const deniedCoverUpdate = await call(uploader.accessToken, "upload_image", {

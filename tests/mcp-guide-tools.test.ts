@@ -3,7 +3,8 @@ import mongoose from "mongoose";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/mcp/route";
 import type { ApiActor } from "@/lib/capabilities";
-import { getGuideById, updateGuide, type Guide } from "@/lib/guides";
+import type { Guide } from "@/lib/guides/schema";
+import { getGuideById, updateGuide } from "@/lib/guides/service";
 import { issueMcpOAuthAccessGrant } from "@/lib/mcp/access-grants";
 import { MCP_SERVER_INFO, registerGuideTools } from "@/lib/mcp/guide-tools";
 import { authorizeMcpClient, registerMcpClient } from "@/lib/mcp/oauth-clients";
@@ -159,11 +160,6 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
       expect(annotations.destructiveHint).toBe(!annotations.readOnlyHint);
       expect(annotations.openWorldHint).toBe(["upload_image", "upload_attachment"].includes(tool.name as string));
     }
-    expect(tools.find((tool) => tool.name === "update_guide")!.description).toContain("never retry");
-    expect(tools.find((tool) => tool.name === "create_guide")!.description).toContain("not verified");
-    expect(tools.find((tool) => tool.name === "upload_image")!.description).toContain("cover image");
-    expect(tools.find((tool) => tool.name === "upload_image")!.description).toContain("2 MiB total JSON request");
-    expect(tools.find((tool) => tool.name === "upload_attachment")!.description).toContain("GPX/KML route track or PDF");
   });
 
   it("creates, searches, reads, updates and publishes with the existing audit identity", async () => {

@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
 }));
 
-vi.mock("@/lib/guides", () => ({
+vi.mock("@/lib/guides/service", () => ({
   createGuide: mocks.createGuide,
   listAdminGuides: mocks.listAdminGuides,
   listPublishedGuides: mocks.listPublishedGuides,

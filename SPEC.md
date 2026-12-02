@@ -62,19 +62,19 @@
 - 外部 AI 禁止删除攻略或修改应用配置；管理员保留删除及配置管理权限。撤回暂不开放；图片上传与替换能力已由 2026-10-10 用户授权开放（提供 `upload_image` 工具用于上传封面及替换攻略图片，需 `image.upload` 权限）；附件上传与路线轨迹能力已由 2026-10-27 用户授权开放（提供 `upload_attachment` 工具用于上传 GPX/KML 路线与 PDF 文档供用户下载，需 `attachment.upload` 权限，直接追加至攻略还需 `guide.update`）。
 - **认证边界**：当前 API Token 属于管理员等价凭证，仍可调用 DELETE；管理员 REST 有意拒绝受限 MCP 凭证，外部 AI 通过正式 `/mcp` 调用共享业务规则。能力守卫、长效令牌及 OAuth/DCR/PKCE 管理员同意/撤销已实现，业务 MCP HTTP adapter 有历史上线与双端用户验收记录；新环境开关默认关闭。后续扩展仍须落实服务端能力隔离并验证禁止操作；只不展示删除工具不能满足权限要求。
 - 首个客户端目标为 Gemini 网页及手机 App，不能用 Gemini API / CLI 联调代替。账号、地区、语言、服务端认证与客户端兼容性均需真实验收，详见 `docs/roadmaps/ai-client-integration.md`。
-- 认证实现按 Gemini 官方帮助支持的 OAuth + Dynamic Client Registration（DCR）方向推进，不再以用户逐屏截图为开发前置条件。DCR 注册不授予攻略权限，仍需管理员同意客户端授权、精确 resource/audience 与 scopes 校验及服务端撤销；不能复用管理员 Token。方向与实现状态见 `docs/decisions/2026-10-09-gemini-mcp-auth.md`，授权服务器与业务 MCP 已实现并上线，用户已确认真实 Gemini 双端验收完成，记录见[接入路线图](./docs/roadmaps/ai-client-integration.md#真实客户端验收)；此结论不是由服务端上线或单测推定。
+- 认证实现按 Gemini 官方帮助支持的 OAuth + Dynamic Client Registration（DCR）方向推进，不再以用户逐屏截图为开发前置条件。DCR 注册不授予攻略权限，仍需管理员同意客户端授权、精确 resource/audience 与 scopes 校验及服务端撤销；不能复用管理员 Token。授权服务器与业务 MCP 已实现并上线，用户已确认历史协议下的真实 Gemini 双端验收完成，记录见[接入路线图](./docs/roadmaps/ai-client-integration.md#真实客户端验收)；此结论不是由服务端上线或单测推定。
 
 #### 3.3.1 受限访问令牌底座
 
-- 内部签发/撤销函数仅接受已认证管理员 Session；默认关闭的 `/api/oauth/token` 仅从已验证客户端注册、管理员明确同意、S256 PKCE 与一次性授权码流程签发，不能仅凭客户端自报标识、Cookie 或旧管理员 Token 获得令牌。
+- 默认关闭的 `/api/oauth/token` 仅从已验证客户端注册、管理员明确同意、S256 PKCE 与一次性授权码流程签发，不能仅凭客户端自报标识、Cookie 或旧管理员 Token 获得令牌；管理员可通过后台或撤销接口使客户端及其令牌失效。
 - 访问令牌为服务端生成的随机、长效 opaque 凭证（默认 100 年长效持久，2026-10-10 用户指示：为保证 Gemini 客户端接入后长效可用且请求不过期，经管理员同意授权的 OAuth 客户端注册与受限访问令牌均保持长效持久；管理员仍可通过后台随时主动撤销客户端及令牌），数据库仅存 SHA-256 摘要、client ID、授权 scopes、精确资源 URI 和过期/撤销状态；明文仅在签发返回值中提供一次，不进入日志或模型提示词。这是动态授权产物，不改变环境变量管理既有管理员 API Token/第三方密钥的规则。
 - scopes 仅限 `guide.read/create/update/publish`、`image.upload` 及 `attachment.upload`，按实际授权取子集；读取为工具发现所需的基础 scope。缺少或不匹配 scopes 默认拒绝，不因 `restricted-ai` 角色自动获得全部批准能力。
 - 令牌绑定由服务端 `AUTH_URL` 确定的正式 `/mcp` 资源，不接受任意客户端 resource，不用于公开探针或管理员 REST。正式 OAuth 认证逐次查询有效令牌及 active 客户端授权，拒绝裸内部令牌；TTL 清理延迟不能延长权限。撤销阻止其后开始的认证，不能取消已通过认证的在途操作。
-- 不提供 refresh token；fake 客户端与隔离 MongoDB 测试不能代替 Gemini 双端验收。内部签发函数不等于可直接向外部客户端授权，正式接入须满足下节。
+- 不提供 refresh token；fake 客户端与隔离 MongoDB 测试不能代替 Gemini 双端验收。
 
 #### 3.3.2 OAuth / MCP 闭环契约（既有实现；历史双端验收不覆盖新协议）
 
-- 使用成熟 OAuth 服务端库提供仅授权码模式，强制 S256 PKCE、精确注册的 HTTPS redirect URI、`state`、规范 MCP `resource` 与批准 scopes。不启用 implicit、密码、client credentials 或 refresh grant。
+- 使用成熟 OAuth 服务端库提供仅授权码模式，强制 S256 PKCE、精确注册的 HTTPS redirect URI、`state`、规范 MCP `resource` 与批准 scopes。单资源换码允许省略 `resource`（默认按服务端规范 `/mcp` 资源校验）并接受可选 `scope` 参数，但最终签发 scopes 仍严格受限于已批准的授权码。不启用 implicit、密码、client credentials 或 refresh grant。
 - DCR 支持 public `none` 及 `client_secret_basic` / `client_secret_post`；缺省按注册规范使用 basic。动态 secret 仅签发时返回，数据库仅存摘要。注册不授权内容；注册入口限制实际请求体与每小时全局配额，注册和授权记录默认长效保持（100 年，2026-10-10 用户指示），管理员可随时主动撤销。
 - DCR 省略 `scope` 时，可申请范围默认仅为 `guide.read guide.create guide.update guide.publish image.upload attachment.upload`（2026-10-10 批准增加图片上传能力，2026-10-27 批准增加 GPX/PDF 附件上传能力）；显式 scope 保持其子集限制，空值/未知权限仍拒绝。此范围不是授权，必须经过管理员同意才可签发对应令牌；授权请求省略 scope 仍默认只读。已有注册与令牌不自动扩权。
 - 管理员在登录后看到未验证客户端名称、精确回调地址与权限，明确同意后才生成一次性 5 分钟授权码。确认意图同样短效、单次消费且服务器存储；表单不能自报 scopes、角色或客户端。所有同意/撤销 POST 校验管理员 Session 与固定服务端同源，旧管理员 Token 不能代替同意。
@@ -86,43 +86,7 @@
 
 #### 3.3.3 正式 `/mcp` 协议契约
 
-**当前正式契约（官方 SDK，已上线）：** 切换到官方 SDK 时，`/mcp` 只提供 `2026-07-28` 现代协议，不再协商旧版，显式关闭 SDK 默认的无状态旧协议回退、SSE 升级、`subscriptions/listen` 订阅流与 `tools.listChanged` 广播，不保证旧握手、无现代元数据的工具调用或手写版的旧 JSON-RPC 错误细节。同步结果与协议／入参校验错误按 SDK 原生现代行为返回（工具只声明 `inputSchema` 并返回 `{ structuredContent }`，409／404 等业务执行期失败保留 `structuredContent.error` 与 `isError: true`；入参 schema 失败返回文本 `isError: true`、未知工具返回 HTTP `200` / `-32602`、无法确定请求 `id` 返回 `id: null`、无 `id` 通知返回 `202` 丢弃且无写副作用）。仅支持旧握手的客户端届时无法使用。外层继续承担 `MCP_OAUTH_ENABLED` 开关、CORS `OPTIONS` 预检、Origin 与 OAuth 挑战、非 POST `405`、`Accept` 拒绝 JSON 的 `406`、2 MiB 有界读取、已知工具在进入 SDK 回调前的组合权限 `403` 最小 step-up 挑战、120 次/分钟持久限流（`429 Retry-After` 及存储故障 `500 / -32603`）以及全响应 `no-store`／CORS 头。七个工具及既有授权不因换协议而改变；实施和切换条件见[迁移方案](./docs/roadmaps/mcp-sdk-migration.md)。
-
-**历史双协议契约归档（735db9e 及之前，2026-10-22）：** 以下为切换官方 SDK 前的旧实现记录，源码与生产均已移除双协议分发器。
-
-- 正式 `/mcp` 采用双协议支持：既支持 `2026-07-28` 现代协议，又向后兼容以 Google Gemini Apps 为代表的标准 MCP 客户端规范（`initialize`、`notifications/*`、`ping`）。
-- **共享契约与边界**：
-  - 正式 `/mcp` 仅以 POST 处理业务请求；对有效身份的 GET、DELETE 等非 POST 方法返回 HTTP 405（`Allow: POST`），未认证请求保持 HTTP 401 挑战。已实现的 CORS 预检例外为 OPTIONS：允许来源返回 HTTP 204，不授权或执行业务；拒绝来源返回 403。当环境变量 `MCP_OAUTH_ENABLED` 未启用时统一返回 HTTP 404；
-  - 仅声明 `tools: {}`，不声明订阅、SSE、异步任务或 elicitation；不提供 SSE 长连接或持久会话，仅支持 JSON 同步响应；
-  - 无法取得有效请求 id 的错误省略 id 字段，不返回 null；
-  - 客户端自报信息和能力不能提升 OAuth 权限，不从此前请求推断能力；工具发现按当前已批准的 OAuth scopes 动态过滤，不跨身份缓存工具列表；
-  - 两个协议分支均共享 OAuth Bearer 认证、Origin 允许列表检查、权限 scopes 过滤与攻略 revision 保护。`6a5f28d` 已实现允许固定服务端同源、`https://gemini.google.com` 及 `MCP_ALLOWED_ORIGINS` 逗号分隔的精确 Origin；管理员同意/撤销仍严格要求本站同源。允许来源不授予 OAuth scopes；
-  - 每个受限令牌（actorLabel）的工具调用上限为 120 次/分钟，采用 MongoDB 原子固定窗口限流，跨 worker 生效；超限返回 HTTP 429 / 错误码 429 附 Retry-After 且不执行工具；计数存储初始化/更新故障返回 HTTP 500 / JSON-RPC `-32603`，不执行工具，也不返回伪造的工具业务结果；TTL 仅清理过期窗口记录，TTL 延迟不延长或缩短自然分钟窗口；
-- **模式分流**：当请求包含 `Mcp-Method` 头、调用 `server/discover`、声明非标准协议版本头、或请求 `_meta` 包含 `io.modelcontextprotocol/protocolVersion` 时，走现代 2026 协议分支；其余请求走标准 MCP 兼容分支。
-- **现代 2026 模式**：
-  - 每次 POST 必须携带 `MCP-Protocol-Version`、`Mcp-Method`，分别与 `params._meta['io.modelcontextprotocol/protocolVersion']`、JSON-RPC method 一致；`tools/call` 的 `Mcp-Name` 使用原样安全 ASCII，或 `=?base64?{UTF-8 的标准 Base64}?=` 解码后与参数 name 一致，不做百分号解码；非 ASCII、控制字符、首尾空白及原值匹配该标记格式时必须使用 Base64。缺失、非法或不匹配的必需头返回 HTTP 400 / `-32020`；
-  - 每个请求的 `_meta` 必须含 protocolVersion 字符串和 clientCapabilities 对象；缺失/类型错误返回 HTTP 400 / `-32602`。不支持的版本返回 HTTP 400 / `-32022`（附 `data.supported` 和 `data.requested`）。未知方法先于版本检查返回 HTTP 404 / `-32601`；
-  - 无 id 的请求返回 HTTP 400 / `-32600`，拒绝客户端通知与无确认写入。所有正常完成的结果（含 `isError: true` 的工具业务错误）带 `resultType: 'complete'` 和服务端身份 `_meta`。
-- **标准兼容模式（兼容 Gemini Apps）**：
-  - 客户端无需传递 2026 专属头部或 `_meta` 元数据；
-  - 支持标准 `initialize` 握手，根据客户端声明协商版本（支持 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`），返回 `capabilities: { tools: {} }` 与 `serverInfo`；
-  - **Batch 拒绝理由**：为了保证每次写操作具备确定的原子权限校验、MongoDB 固定窗口限流计数（逐请求独立记账）以及 Revision 冲突审计，服务端拒绝 JSON-RPC batch 批量数组，当客户端发送 JSON 数组时统一以 HTTP 400 / `-32600` 拒绝；
-  - 支持 `notifications/*` 通知确认（返回 HTTP 202）；所有无 id 的非通知请求（包括 `tools/call`）确定性以 HTTP 400 / `-32600` 拒绝，不执行写入；
-  - 支持 `ping`（返回 `{}`）及标准 `tools/list` 与 `tools/call`；
-  - **HTTP 状态码例外清单**：在已启用 OAuth 的 POST 请求中，标准模式下仅针对分流后派发的 JSON-RPC 协议/方法/参数级业务错误（如 `-32601` 方法不存在、`-32602` 参数错误/未知工具）返回 HTTP 200 及结构化错误体以兼容标准 MCP SDK；但在以下情况继续返回对应的非 200 HTTP 状态码：
-    1. HTTP 401：缺少 Bearer Token 或 Token 无效/已撤销；
-    2. HTTP 403：缺失操作所需 Scope 或不在允许列表中的 Origin 请求；
-    3. HTTP 406：Accept 头显式拒绝 application/json；
-    4. HTTP 413：请求体超过 2 MiB 上限；
-    5. HTTP 415：Content-Type 非 application/json；
-    6. HTTP 400：分流前的非法 JSON（`-32700`）、非法 JSON-RPC 消息结构/Batch/缺少 id 的非通知请求/非法 Content-Length（`-32600`）；
-    7. HTTP 429：工具调用超过自然分钟 120 次限流配额（带 Retry-After）；
-    8. HTTP 500：内部基础设施故障或限流存储异常（`-32603`）；
-    （注：无 id 的 `notifications/*` 正常返回 HTTP 202 确认）。
-- 正式入口保留七个工具（含 `upload_image` 和 `upload_attachment`）及其业务权限、resource URI、已有令牌有效期和撤销语义。
-- `6a5f28d` 已实现的换码兼容：单资源授权码换码可省略 `resource`，此时使用服务端规范 `/mcp` 资源；显式传入其他资源仍拒绝。兼容接收可选 `scope` 字段，签发权限仍取授权码已批准的 scopes，不由该字段扩权。元数据、注册、换码和正式 MCP 提供允许来源的 CORS 响应及 OPTIONS 预检。2026-10-27 用户授权推进审查修复：正式 MCP 的工具错误响应也必须保留允许来源的 CORS 头，包含未知工具、权限不足、限流和基础设施故障；浏览器可读取 `WWW-Authenticate` 与 `Retry-After`，不改变状态码、权限或限流规则。
-- DCR 在 2026 规范中已弃用但仍保留；本轮继续现有 OAuth 注册流程，不引入 CIMD URL 拉取或新的网络信任面。原公开探针仍是独立的旧协议诊断入口，不用它证明正式服务的 2026 合规或真实 Gemini 兼容。
-- 先跑 fake 客户端、隔离 MongoDB 与本地 HTTP 回归；不自动部署或重验真实账号。完整协议变更与官方依据见 `docs/decisions/2026-10-21-mcp-2026-migration.md`。
+**当前正式契约（官方 SDK，已上线）：** `/mcp` 仅提供 `2026-07-28` 现代协议，不再协商旧版，显式关闭 SDK 默认的无状态旧协议回退、SSE 升级、`subscriptions/listen` 订阅流与 `tools.listChanged` 广播，不保证旧握手、无现代元数据的工具调用或手写版的旧 JSON-RPC 错误细节。同步结果与协议／入参校验错误按 SDK 原生现代行为返回（工具只声明 `inputSchema` 并返回 `{ structuredContent }`，409／404 等业务执行期失败以及补丁合并后产生的跨域校验错误保留 `structuredContent.error` 与 `isError: true`；入参 schema 失败返回文本 `isError: true`、未知工具返回 HTTP `200` / `-32602`、无法确定请求 `id` 返回 `id: null`、无 `id` 通知返回 `202` 丢弃且无写副作用）。仅支持旧握手的客户端无法使用。外层继续承担 `MCP_OAUTH_ENABLED` 开关、CORS `OPTIONS` 预检、Origin 与 OAuth 挑战、非 POST `405`、`Accept` 拒绝 JSON 的 `406`、2 MiB 有界读取、已知工具在进入 SDK 回调前的组合权限 `403` 最小 step-up 挑战、120 次/分钟持久限流（`429 Retry-After` 及存储故障 `500 / -32603`）以及全响应 `no-store`／CORS 头。七个工具及既有授权不因换协议而改变。
 
 #### 3.3.4 MCP 执行效率与稳定性（2026-10-29 优化范围）
 
@@ -217,7 +181,7 @@
 - 保留现有 API Token 接口；新的客户端认证方式必须满足 Gemini 网页／手机 App 的实际支持，不能假定客户端可以输入当前 Bearer Token。
 - 配置管理属于管理员后台能力，仅管理非敏感应用设置。字段清单及存储方式实现前确定；API Key、Auth、数据库和 R2 凭证仍使用环境变量，不在后台展示或回传给外部 AI。
 - OAuth 授权与业务 MCP endpoint 已上线，真实 Gemini 双端验收已由用户确认完成；配置 API 尚未完成，不增加模型厂商专用 Agent 框架或自主后台任务。
-- 2026-10-23 用户确认的兼容性能扩展：`list_guides` 可选 `limit`（1–100，省略仍为 100），返回 `hasMore` 明示是否还有匹配项，不新增分页承诺；需要更精确结果时使用 `q` 缩小范围。写工具可选 `responseMode: "summary"`，返回包含 id、slug、状态和新 revision 的攻略摘要；省略或指定 `"full"` 时仍返回完整攻略。当前双协议实现保留文本与 structuredContent 双份结果；切换官方 SDK 后按 3.3.3 以 SDK 现代协议结果封装为准，不改变权限、冲突及写入确认规则。工具说明优先引导一次创建并发布、一次上传并替换封面，并使用成功响应中的 revision，避免重复读取或更新。
+- 2026-10-23 用户确认的兼容性能扩展：`list_guides` 可选 `limit`（1–100，省略仍为 100），返回 `hasMore` 明示是否还有匹配项，不新增分页承诺；需要更精确结果时使用 `q` 缩小范围。写工具可选 `responseMode: "summary"`，返回包含 id、slug、状态和新 revision 的攻略摘要；省略或指定 `"full"` 时仍返回完整攻略。官方 SDK 已按 3.3.3 现代协议封装工具结果，不改变权限、冲突及写入确认规则。工具说明优先引导一次创建并发布、一次上传并替换封面，并使用成功响应中的 revision，避免重复读取或更新。
 - 访问令牌与 active 客户端可合并为单次有索引的数据库关联查询；每次认证仍检查撤销、到期、resource、客户端绑定和批准 scopes，不缓存授权结果。
 
 ## 5. 数据契约
@@ -448,7 +412,7 @@ docker compose config
 
 - 编辑器调整总天数按行程的 `day` 保留日期归属，兼容服务端允许的稀疏/乱序行程；删除超出新天数的已填写内容须先确认，取消后内容保持不变。
 - 发布前验证镜像完整 revision 与该提交源码归档 SHA；隔离预检和实际切换使用同一 image ID。切换命令失败或新版本健康失败均尝试恢复原镜像及原运行配置；回滚后复查健康，失败不得报告成功。不从健康检查推定完整业务验收。
-- 恢复独立 OAuth/MCP HTTP 验证与合成数据恢复演练：前者当前覆盖授权码/PKCE、两种协议、权限、409 与撤销（切换官方 SDK 后改为现代协议与旧握手拒绝断言）；后者限定带所有权标记的临时 MongoDB 与合成图片，校验恢复数据、索引及校验和，不操作共享实例或真实 R2。
+- 独立 OAuth/MCP HTTP 验证覆盖授权码/PKCE、现代协议与旧握手拒绝、权限、409 与撤销；合成数据恢复演练限定带所有权标记的临时 MongoDB 与合成图片，校验恢复数据、索引及校验和，不操作共享实例或真实 R2。
 
 回滚以 Git 提交为边界；数据库 schema 变更必须向后兼容或附可验证的备份/恢复步骤。外部 R2/Gemini 配置与应用代码分离，禁用对应环境变量即可停止相关能力，不影响已有攻略的只读浏览。
 

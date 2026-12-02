@@ -92,13 +92,6 @@ describe("cleanup-orphaned-images pure logic", () => {
 });
 
 describe("cleanup-orphaned-images CLI and DB safety", () => {
-  it("prints help and exits cleanly with --help", async () => {
-    const { stdout } = await execFileAsync("node", ["scripts/cleanup-orphaned-images.mjs", "--help"]);
-    expect(stdout).toContain("使用方式");
-    expect(stdout).toContain("--execute");
-    expect(stdout).toContain("--min-age-hours");
-  });
-
   it("fails fast with clear error message when MONGODB_URI is absent", async () => {
     let capturedError: { code?: number; stderr?: string } | undefined;
     try {

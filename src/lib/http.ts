@@ -12,13 +12,21 @@ export class HttpError extends Error {
   }
 }
 
-async function boundedText(request: Request, maxBytes = MAX_JSON_BYTES): Promise<string> {
+async function readBoundedBytes(
+  request: Request,
+  maxBytes: number,
+  tooLargeMessage: string,
+  emptyBodyMessage?: string,
+): Promise<Uint8Array> {
   const contentLength = request.headers.get("content-length");
   if (contentLength !== null) {
     if (!/^\d+$/.test(contentLength)) throw new HttpError(400, "INVALID_CONTENT_LENGTH", "Content-Length 无效");
-    if (Number(contentLength) > maxBytes) throw new HttpError(413, "REQUEST_TOO_LARGE", "请求体过大");
+    if (Number(contentLength) > maxBytes) throw new HttpError(413, "REQUEST_TOO_LARGE", tooLargeMessage);
   }
-  if (!request.body) return "";
+  if (!request.body) {
+    if (emptyBodyMessage) throw new HttpError(400, "EMPTY_BODY", emptyBodyMessage);
+    return new Uint8Array(0);
+  }
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -29,7 +37,7 @@ async function boundedText(request: Request, maxBytes = MAX_JSON_BYTES): Promise
     total += value.byteLength;
     if (total > maxBytes) {
       await reader.cancel();
-      throw new HttpError(413, "REQUEST_TOO_LARGE", "请求体过大");
+      throw new HttpError(413, "REQUEST_TOO_LARGE", tooLargeMessage);
     }
     chunks.push(value);
   }
@@ -39,6 +47,11 @@ async function boundedText(request: Request, maxBytes = MAX_JSON_BYTES): Promise
     body.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  return body;
+}
+
+async function boundedText(request: Request, maxBytes = MAX_JSON_BYTES): Promise<string> {
+  const body = await readBoundedBytes(request, maxBytes, "请求体过大");
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(body);
   } catch {
@@ -76,6 +89,25 @@ export async function readFormBody(request: Request): Promise<Record<string, str
   const entries = [...new URLSearchParams(await boundedText(request, 16 * 1024))];
   if (new Set(entries.map(([name]) => name)).size !== entries.length) throw new HttpError(400, "INVALID_FORM", "表单字段不能重复");
   return Object.fromEntries(entries);
+}
+
+export async function readMultipartForm(request: Request, maxBytes: number): Promise<FormData> {
+  const encoding = request.headers.get("content-encoding");
+  if (encoding && encoding.toLowerCase() !== "identity") {
+    throw new HttpError(400, "UNSUPPORTED_ENCODING", "上传请求不支持压缩编码");
+  }
+  const contentType = request.headers.get("content-type") ?? "";
+  if (!/^multipart\/form-data\s*;.*boundary=/i.test(contentType)) {
+    throw new HttpError(400, "INVALID_MULTIPART", "上传请求必须是 multipart/form-data");
+  }
+  const body = await readBoundedBytes(request, maxBytes, "上传请求过大", "上传请求不能为空");
+  try {
+    const bounded = new ArrayBuffer(body.byteLength);
+    new Uint8Array(bounded).set(body);
+    return await new Request(request.url, { method: "POST", headers: { "content-type": contentType }, body: bounded }).formData();
+  } catch {
+    throw new HttpError(400, "INVALID_MULTIPART", "multipart 请求无法解析");
+  }
 }
 
 export async function readJson(request: Request): Promise<unknown> {

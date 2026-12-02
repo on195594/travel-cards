@@ -2,12 +2,12 @@ import { createHash, randomBytes } from "node:crypto";
 import mongoose, { Schema } from "mongoose";
 import { z } from "zod";
 import { logAdminAction } from "@/lib/admin";
-import { AI_GUIDE_SCOPES, assertCapability, type ApiActor } from "@/lib/capabilities";
+import { AI_GUIDE_SCOPES, assertCapability, type AiGuideScope, type ApiActor } from "@/lib/capabilities";
 import { connectDb } from "@/lib/db";
 import { getAuthEnv } from "@/lib/env";
 import { HttpError } from "@/lib/http";
 import { ensureMcpModelReady } from "@/lib/mcp/model-ready";
-import { findRegisteredMcpClient, MCP_OAUTH_CLIENT_COLLECTION } from "@/lib/mcp/oauth-clients";
+import { findRegisteredMcpClient, MCP_OAUTH_CLIENT_COLLECTION, type RegisteredMcpClient } from "@/lib/mcp/oauth-clients";
 
 const grantInput = z.object({
   clientId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
@@ -15,7 +15,6 @@ const grantInput = z.object({
     .refine((scopes) => new Set(scopes).size === scopes.length, "scopes 不可重复")
     .refine((scopes) => scopes.includes("guide.read"), "需要 guide.read 基础权限"),
 }).strict();
-const grantIdSchema = z.string().regex(/^[a-f\d]{24}$/i);
 const lifetimeSeconds = 100 * 365 * 24 * 3600;
 
 const grantSchema = new Schema({
@@ -50,33 +49,39 @@ export function getMcpResource(): string {
   return new URL("/mcp", origin).href;
 }
 
-// Bare internal grants remain separate from the formal OAuth authentication path.
-async function issueGrant(actor: ApiActor, input: unknown, oauthClientId?: string) {
+export async function issueMcpOAuthAccessGrant(
+  actor: ApiActor,
+  input: unknown,
+  verifiedClient?: RegisteredMcpClient,
+) {
   assertCapability(actor, "config.manage");
   const { clientId, scopes } = grantInput.parse(input);
+  const client = verifiedClient && verifiedClient.clientId === clientId
+    ? verifiedClient
+    : await findRegisteredMcpClient(clientId);
+  if (!client?.authorizedAt || scopes.some((scope) => !client.authorizedScopes?.includes(scope))) unauthorized();
   const resource = getMcpResource();
   const accessToken = `tc_mcp_${randomBytes(32).toString("base64url")}`;
   const expiresAt = new Date(Date.now() + lifetimeSeconds * 1000);
   await ready();
-  const grant = await GrantModel.create({ tokenHash: digest(accessToken), clientId, oauthClientId, resource, scopes, expiresAt });
+  const grant = await GrantModel.create({
+    tokenHash: digest(accessToken),
+    clientId,
+    oauthClientId: client.clientId,
+    resource,
+    scopes,
+    expiresAt,
+  });
   logAdminAction(actor, "mcp.grant.issue", null, null, null);
   // This is the only return of the plaintext token. Never log or supply it to an LLM.
   return { grantId: String(grant._id), accessToken, tokenType: "Bearer" as const, expiresIn: lifetimeSeconds, expiresAt: expiresAt.toISOString(), resource, scopes };
 }
 
-export async function issueMcpAccessGrant(actor: ApiActor, input: unknown) {
-  return issueGrant(actor, input);
-}
-
-export async function issueMcpOAuthAccessGrant(actor: ApiActor, input: unknown) {
-  assertCapability(actor, "config.manage");
-  const data = grantInput.parse(input);
-  const client = await findRegisteredMcpClient(data.clientId);
-  if (!client?.authorizedAt || data.scopes.some((scope) => !client.authorizedScopes?.includes(scope))) unauthorized();
-  return issueGrant(actor, data, client.clientId);
-}
-
-async function authenticateGrant(authHeader: string | null, resource: string, requireClient: boolean): Promise<Extract<ApiActor, { authKind: "restricted-ai" }>> {
+export async function authenticateMcpOAuthAccessToken(
+  authHeader: string | null,
+  resource: string,
+): Promise<Extract<ApiActor, { authKind: "restricted-ai" }>> {
+  if (process.env.MCP_OAUTH_ENABLED !== "true") unauthorized();
   const match = authHeader?.match(/^Bearer\s+(tc_mcp_[A-Za-z0-9_-]{43})$/i);
   if (!match || resource !== getMcpResource()) unauthorized();
   await ready();
@@ -96,29 +101,15 @@ async function authenticateGrant(authHeader: string | null, resource: string, re
     } },
     { $project: { clientId: 1, oauthClientId: 1, scopes: 1, client: { $arrayElemAt: ["$clients", 0] } } },
   ]);
-  if (!grant || (requireClient && !grant.oauthClientId)) unauthorized();
-  const { scopes } = grantInput.parse({ clientId: grant.clientId, scopes: grant.scopes });
-  if (grant.oauthClientId) {
-    const client = grant.client;
-    if (!/^tc_oauth_[A-Za-z0-9_-]{43}$/.test(grant.oauthClientId) || grant.clientId !== grant.oauthClientId || !client?.authorizedAt || scopes.some((scope) => !client.authorizedScopes?.includes(scope))) unauthorized();
-  }
-  return { authKind: "restricted-ai", actorLabel: `mcp-grant:${String(grant._id)}`, scopes };
-}
-
-export async function authenticateMcpAccessToken(authHeader: string | null, resource: string) {
-  return authenticateGrant(authHeader, resource, false);
-}
-
-export async function authenticateMcpOAuthAccessToken(authHeader: string | null, resource: string) {
-  if (process.env.MCP_OAUTH_ENABLED !== "true") unauthorized();
-  return authenticateGrant(authHeader, resource, true);
-}
-
-export async function revokeMcpAccessGrant(actor: ApiActor, grantId: string): Promise<void> {
-  assertCapability(actor, "config.manage");
-  const id = grantIdSchema.parse(grantId);
-  await ready();
-  // Idempotent and persistent across workers. Already authenticated in-flight work is not cancelled.
-  await GrantModel.updateOne({ _id: id, revokedAt: { $exists: false } }, { $set: { revokedAt: new Date() } });
-  logAdminAction(actor, "mcp.grant.revoke", null, null, null);
+  if (!grant?.oauthClientId) unauthorized();
+  const client = grant.client;
+  const scopes: unknown[] = Array.isArray(grant.scopes) ? grant.scopes : [];
+  if (
+    !/^tc_oauth_[A-Za-z0-9_-]{43}$/.test(grant.oauthClientId) ||
+    grant.clientId !== grant.oauthClientId ||
+    !client?.authorizedAt ||
+    !scopes.includes("guide.read") ||
+    scopes.some((scope) => !AI_GUIDE_SCOPES.includes(scope as AiGuideScope) || !client.authorizedScopes?.includes(scope))
+  ) unauthorized();
+  return { authKind: "restricted-ai", actorLabel: `mcp-grant:${String(grant._id)}`, scopes: scopes as AiGuideScope[] };
 }

@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { assertAdminOrToken } from "@/lib/admin";
 import { assertCapability, type ApiCapability } from "@/lib/capabilities";
 import { getLoginReturnTo } from "@/lib/login-return";
-import { authenticateMcpOAuthAccessToken, getMcpResource, issueMcpAccessGrant } from "@/lib/mcp/access-grants";
+import { authenticateMcpOAuthAccessToken, getMcpResource } from "@/lib/mcp/access-grants";
 import { getConsentIntent } from "@/lib/mcp/oauth-authorizations";
 import { listMcpClientAuthorizations } from "@/lib/mcp/oauth-clients";
 import { POST as register } from "@/app/api/oauth/register/route";
@@ -387,9 +387,16 @@ describe("OAuth authorization code flow, fake authenticated admin and isolated M
   });
 
   it("rejects bare internal grants and checks expiry on codes, client registration and access grants rather than relying on TTL", async () => {
-    const bare = await issueMcpAccessGrant(admin, { clientId: "internal-test-client", scopes: ["guide.read"] });
-    await expect(authenticateMcpOAuthAccessToken(`Bearer ${bare.accessToken}`, getMcpResource())).rejects.toMatchObject({ status: 401 });
     const c = await client();
+    const bareToken = `tc_mcp_${randomBytes(32).toString("base64url")}`;
+    await ownedDb().collection("mcp_access_grants").insertOne({
+      tokenHash: digest(bareToken),
+      clientId: "internal-test-client",
+      resource: getMcpResource(),
+      scopes: ["guide.read"],
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await expect(authenticateMcpOAuthAccessToken(`Bearer ${bareToken}`, getMcpResource())).rejects.toMatchObject({ status: 401 });
     const expired = await approve(c);
     await ownedDb().collection("mcp_oauth_codes").updateOne({ codeHash: digest(expired.code) }, { $set: { expiresAt: new Date() } });
     expect((await exchange(c, expired)).status).toBe(400);

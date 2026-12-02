@@ -85,9 +85,12 @@ export async function validateAuthorizationRequest(url: URL) {
   return { input, client, scopes: scopes as AiGuideScope[] };
 }
 
-export async function createConsentIntent(actor: AdminActor, url: URL) {
+export async function createConsentIntent(
+  actor: AdminActor,
+  validatedOrUrl: URL | Awaited<ReturnType<typeof validateAuthorizationRequest>>,
+) {
   sessionOnly(actor);
-  const { input, client, scopes } = await validateAuthorizationRequest(url);
+  const { input, client, scopes } = validatedOrUrl instanceof URL ? await validateAuthorizationRequest(validatedOrUrl) : validatedOrUrl;
   const intent = `tc_intent_${randomBytes(32).toString("base64url")}`;
   await ready();
   await Intent.create({
@@ -116,17 +119,14 @@ function libraryClient(client: RegisteredMcpClient): OAuth2Server.Client {
 function oauthServer(client: RegisteredMcpClient, resource: string, consent?: { actor: AdminActor; intent: ConsentIntent }) {
   const model: OAuth2Server.AuthorizationCodeModel = {
     getAccessToken: async () => false, // Business MCP uses the audience/client-aware grant verifier.
-    getClient: async (id) => {
-      const active = id === client.clientId ? await findRegisteredMcpClient(id) : null;
-      return active ? libraryClient(active) : false;
-    },
+    getClient: async (id) => (id === client.clientId ? libraryClient(client) : false),
     generateAuthorizationCode: async () => `tc_code_${randomBytes(32).toString("base64url")}`,
     generateRefreshToken: async () => "", // No refresh issuance or refresh grant.
     validateRedirectUri: async (uri) => client.redirectUris.includes(uri),
     validateScope: async (_user, _client, scopes) => scopes?.includes("guide.read") && scopes.every((scope) => client.scopes.some((allowed) => scope === allowed)) ? scopes : false,
     saveAuthorizationCode: async (code, savedClient, user) => {
       if (!consent || code.redirectUri !== consent.intent.redirectUri || code.codeChallenge !== consent.intent.codeChallenge || code.codeChallengeMethod !== "S256" || code.scope?.join(" ") !== consent.intent.scopes.join(" ")) invalidIntent();
-      const authorized = await authorizeMcpClient(consent.actor, client.clientId, consent.intent.scopes);
+      const authorized = await authorizeMcpClient(consent.actor, client, consent.intent.scopes);
       if (!authorized) invalidIntent();
       const expiresAt = new Date(Math.min(code.expiresAt.getTime(), client.expiresAt.getTime()));
       await Code.create({
@@ -141,7 +141,7 @@ function oauthServer(client: RegisteredMcpClient, resource: string, consent?: { 
       if (!/^tc_code_[A-Za-z0-9_-]{43}$/.test(value)) return false;
       await ready();
       const row = await Code.findOne({ codeHash: digest(value), clientId: client.clientId, resource, expiresAt: { $gt: new Date() }, consumedAt: null }).lean();
-      if (!row || !await findRegisteredMcpClient(row.clientId)) return false;
+      if (!row) return false;
       return {
         authorizationCode: value, expiresAt: row.expiresAt, redirectUri: row.redirectUri,
         scope: row.scopes, codeChallenge: row.codeChallenge, codeChallengeMethod: "S256",
@@ -155,7 +155,7 @@ function oauthServer(client: RegisteredMcpClient, resource: string, consent?: { 
     saveToken: async (token, savedClient, user) => {
       const actor: AdminActor = { authKind: "session", actorLabel: user.email, user: { id: "admin", email: user.email } };
       sessionOnly(actor);
-      const grant = await issueMcpOAuthAccessGrant(actor, { clientId: savedClient.id, scopes: token.scope });
+      const grant = await issueMcpOAuthAccessGrant(actor, { clientId: savedClient.id, scopes: token.scope }, client);
       // The shared grant issuer is canonical; the library's provisional token is never returned.
       return { accessToken: grant.accessToken, accessTokenExpiresAt: new Date(grant.expiresAt), scope: grant.scopes, client: savedClient, user };
     },

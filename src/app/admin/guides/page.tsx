@@ -1,7 +1,7 @@
 /* eslint-disable @next/next/no-html-link-for-pages -- full navigation lets editor beforeunload guard browser back */
 import Link from "next/link";
 import { requireAdminPage, signOut } from "@/auth";
-import { listAdminGuides } from "@/lib/guides";
+import { listAdminGuides } from "@/lib/guides/service";
 
 export const dynamic = "force-dynamic";
 

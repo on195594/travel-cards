@@ -1,22 +1,14 @@
 import { z } from "zod";
 import {
+  checkDayNumbers,
   itineraryDaySchema,
   sectionSchema,
   sourceRefSchema,
-} from "@/lib/guides";
+} from "@/lib/guides/schema";
 
 const shortText = z.string().trim().min(1).max(200);
 const aiItemSchema = itineraryDaySchema.shape.items.element.strict();
 const aiDaySchema = itineraryDaySchema.extend({ items: z.array(aiItemSchema).max(50) }).strict();
-
-function checkDays(value: { days: number; itinerary: Array<{ day: number }> }, context: z.RefinementCtx) {
-  const seen = new Set<number>();
-  for (const entry of value.itinerary) {
-    if (entry.day > value.days) context.addIssue({ code: "custom", path: ["itinerary"], message: "行程日期超出总天数" });
-    if (seen.has(entry.day)) context.addIssue({ code: "custom", path: ["itinerary"], message: "行程日期重复" });
-    seen.add(entry.day);
-  }
-}
 
 const aiGuideFields = {
   title: z.string().trim().min(1).max(200),
@@ -28,7 +20,7 @@ const aiGuideFields = {
   sources: z.array(sourceRefSchema.strict()).max(50),
 };
 
-const aiGuideContextSchema = z.strictObject(aiGuideFields).superRefine(checkDays);
+const aiGuideContextSchema = z.strictObject(aiGuideFields).superRefine(checkDayNumbers);
 
 export const generateGuideInputSchema = z.strictObject({
   destination: shortText.optional(),
@@ -54,7 +46,7 @@ const clarificationSchema = z.strictObject({
   questions: z.array(z.string().trim().min(1).max(500)).min(1).max(10),
 });
 
-const modelGuideSchema = z.strictObject({ ...aiGuideFields, sources: z.array(z.unknown()).max(50).optional() }).superRefine(checkDays);
+const modelGuideSchema = z.strictObject({ ...aiGuideFields, sources: z.array(z.unknown()).max(50).optional() }).superRefine(checkDayNumbers);
 const modelAnswerSchema = z.strictObject({ answer: z.string().trim().min(1).max(10_000), sources: z.array(z.unknown()).max(50).optional() });
 
 export const modelGuideResultSchema = z.union([
@@ -68,4 +60,6 @@ export const modelAnswerResultSchema = z.union([
 ]);
 
 export type GenerateGuideInput = z.infer<typeof generateGuideInputSchema>;
+export type ReviseGuideInput = z.infer<typeof reviseGuideInputSchema>;
+export type AnswerGuideInput = z.infer<typeof answerGuideInputSchema>;
 export type AiResult<T> = { kind: "candidate"; data: T } | { kind: "clarification"; questions: string[] };

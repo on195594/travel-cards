@@ -99,7 +99,7 @@ const draftGuideObject = z.object({
   attachments: z.array(guideAttachmentSchema).default([]),
 });
 
-function checkDayNumbers(value: { days: number; itinerary: Array<{ day: number }> }, context: z.RefinementCtx) {
+export function checkDayNumbers(value: { days: number; itinerary: Array<{ day: number }> }, context: z.RefinementCtx) {
   const seen = new Set<number>();
   for (const entry of value.itinerary) {
     if (entry.day > value.days) context.addIssue({ code: "custom", path: ["itinerary"], message: `第 ${entry.day} 天超出总天数` });

@@ -1,10 +1,9 @@
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { AI_GUIDE_SCOPES, hasCapability, type AiGuideScope, type ApiActor } from "@/lib/capabilities";
-import { HttpError, MAX_JSON_BYTES, readJsonBody } from "@/lib/http";
+import { HttpError, readJsonBody } from "@/lib/http";
 import { authenticateMcpOAuthAccessToken, getMcpResource } from "@/lib/mcp/access-grants";
-import { mcpAllowedOrigins, mcpCorsHeaders } from "@/lib/mcp/cors";
 import { guideToolScopes, MCP_INSTRUCTIONS, MCP_SERVER_INFO, registerGuideTools } from "@/lib/mcp/guide-tools";
-import { OAUTH_HEADERS, oauthDisabled } from "@/lib/mcp/oauth-http";
+import { mcpAllowedOrigins, mcpCorsHeaders, OAUTH_HEADERS, oauthDisabled } from "@/lib/mcp/oauth-http";
 import { consumeMcpToolCall } from "@/lib/mcp/rate-limit";
 
 export const runtime = "nodejs";
@@ -157,7 +156,6 @@ const mcpHandler = createMcpHandler(
     responseMode: "json",
     maxSubscriptions: 0,
     keepAliveMs: 0,
-    maxRequestBodySize: MAX_JSON_BYTES,
   },
 );
 

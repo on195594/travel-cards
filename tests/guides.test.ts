@@ -1,16 +1,16 @@
 import mongoose from "mongoose";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { guideDraftInputSchema } from "@/lib/guides/schema";
 import {
   createGuide,
   getGuideById,
   getPublishedGuideBySlug,
-  guideDraftInputSchema,
   listPublishedGuides,
   listPublishedDestinations,
   publishGuide,
   unpublishGuide,
   updateGuide,
-} from "@/lib/guides";
+} from "@/lib/guides/service";
 
 const testRunId = process.env.TRAVEL_CARDS_TEST_RUN_ID;
 if (!testRunId || !/^[a-z0-9_]+$/.test(testRunId)) {

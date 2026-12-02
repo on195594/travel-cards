@@ -9,11 +9,11 @@ export async function GET(request: Request) {
   if (disabled) return disabled;
   try {
     const url = new URL(request.url);
-    await validateAuthorizationRequest(url);
+    const validated = await validateAuthorizationRequest(url);
     const session = await auth();
     if (!session) return oauthRedirect("/admin/login?" + new URLSearchParams({ returnTo: "/api/oauth/authorize" + url.search }));
     const actor = assertAdminOrToken(session, null);
-    const intent = await createConsentIntent(actor, url);
+    const intent = await createConsentIntent(actor, validated);
     return oauthRedirect("/admin/oauth/consent?" + new URLSearchParams({ intent }));
   } catch (error) {
     return oauthError(error);

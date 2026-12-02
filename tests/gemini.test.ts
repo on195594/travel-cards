@@ -130,6 +130,23 @@ describe("grounded Gemini assistant", () => {
     }
   });
 
+  it("ignores malformed provider grounding containers without losing the candidate result", async () => {
+    mocks.create.mockResolvedValueOnce({
+      status: "completed",
+      output_text: JSON.stringify(candidate({ ...guide, sources: [] })),
+      steps: [
+        null,
+        { type: "model_output", content: [null, { type: "text", text: "北京", annotations: [null, { type: "url_citation", url: "https://example.gov.cn/beijing" }] }] },
+        { type: "model_output", content: { unexpected: true } },
+      ],
+    });
+
+    await expect(generateGuideDraft(generateInput())).resolves.toMatchObject({
+      kind: "candidate",
+      data: { title: guide.title, sources: [] },
+    });
+  });
+
   it.each([
     [{ name: "AbortError" }, "AI_TIMEOUT", true],
     [{ status: 429 }, "AI_RATE_LIMITED", true],

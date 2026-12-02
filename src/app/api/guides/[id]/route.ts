@@ -1,6 +1,6 @@
 import { requireCapability } from "@/auth";
 import { logAdminAction } from "@/lib/admin";
-import { deleteGuide, getGuideById, updateGuide } from "@/lib/guides";
+import { deleteGuide, getGuideById, updateGuide } from "@/lib/guides/service";
 import { jsonError, PRIVATE_NO_STORE_HEADERS, readJson } from "@/lib/http";
 
 type Context = { params: Promise<{ id: string }> };

@@ -14,9 +14,7 @@ import {
   deleteGuideRecord,
   findAdminGuideSummaries,
   findGuideById,
-  findPublishedGuideBySlug,
   findPublishedGuideSummaries,
-  findPublishedDestinations,
   guideExists,
   guideSlugIsLocked,
   insertGuide,
@@ -25,8 +23,13 @@ import {
   updateGuideRecord,
 } from "./repository";
 
-function searchQuery(options: GuideListOptions | number): string | undefined {
-  const q = typeof options === "number" ? undefined : options.q?.trim();
+export {
+  findPublishedDestinations as listPublishedDestinations,
+  findPublishedGuideBySlug as getPublishedGuideBySlug,
+} from "./repository";
+
+function searchQuery(options: GuideListOptions): string | undefined {
+  const q = options.q?.trim();
   if (q && q.length > MAX_SEARCH_QUERY_LENGTH) {
     throw new HttpError(
       400,
@@ -35,10 +38,6 @@ function searchQuery(options: GuideListOptions | number): string | undefined {
     );
   }
   return q || undefined;
-}
-
-function listLimit(options: GuideListOptions | number) {
-  return typeof options === "number" ? options : (options.limit ?? 100);
 }
 
 async function findByIdOrThrow(id: string): Promise<Guide> {
@@ -59,7 +58,7 @@ async function conflictOrMissing(id: string): Promise<never> {
 }
 
 function contentOf(guide: Guide): GuideDraftInput {
-  return guideDraftInputSchema.parse({
+  return {
     title: guide.title,
     slug: guide.slug,
     destination: guide.destination,
@@ -70,7 +69,7 @@ function contentOf(guide: Guide): GuideDraftInput {
     sections: guide.sections,
     sources: guide.sources,
     attachments: guide.attachments ?? [],
-  });
+  };
 }
 
 function validatePublish(
@@ -104,7 +103,6 @@ export async function createGuide(input: unknown): Promise<Guide> {
   const now = new Date();
   return insertGuide({
     ...values,
-    slug: values.slug || undefined,
     status: shouldPublish ? "published" : "draft",
     revision: 1,
     publishedAt: shouldPublish ? now : undefined,
@@ -113,29 +111,19 @@ export async function createGuide(input: unknown): Promise<Guide> {
 }
 
 export async function listPublishedGuides(
-  options: GuideListOptions | number = {}
+  options: GuideListOptions = {}
 ): Promise<GuideSummary[]> {
-  return findPublishedGuideSummaries(searchQuery(options), listLimit(options));
+  return findPublishedGuideSummaries(searchQuery(options), options.limit ?? 100);
 }
 
 export async function listAdminGuides(
-  options: GuideListOptions | number = {}
+  options: GuideListOptions = {}
 ): Promise<GuideSummary[]> {
-  return findAdminGuideSummaries(searchQuery(options), listLimit(options));
-}
-
-export async function listPublishedDestinations(): Promise<string[]> {
-  return findPublishedDestinations();
+  return findAdminGuideSummaries(searchQuery(options), options.limit ?? 100);
 }
 
 export async function getGuideById(id: string): Promise<Guide> {
   return findByIdOrThrow(id);
-}
-
-export async function getPublishedGuideBySlug(
-  slug: string
-): Promise<Guide | null> {
-  return findPublishedGuideBySlug(slug);
 }
 
 export async function updateGuide(id: string, input: unknown): Promise<Guide> {
