@@ -6,7 +6,7 @@
 | --- | --- |
 | [../README.md](../README.md) | 当前状态、运行、部署、验证入口 |
 | [../SPEC.md](../SPEC.md) | 产品行为、数据结构与权限的权威契约 |
-| [../PRODUCT.md](../PRODUCT.md) | 已确认的定位与能力 |
+| [../PRODUCT.md](../PRODUCT.md) | 产品定位与原则 |
 | [../AGENTS.md](../AGENTS.md) | 实施与验证约束 |
 | [frontend.md](./frontend.md) | 现有 UI 技术事实与验证约定 |
 | [backup-restore.md](./backup-restore.md) | 数据／图片恢复边界与共享 MongoDB 所有权 |
