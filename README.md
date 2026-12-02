@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 生产：<https://travel.keyi.win>，运行 `6aca942`（2026-12-02 减熵重构与迁移清理），OAuth 启用。回退：`npm run deploy -- 0cf8ee7 --skip-tests`，本机保留旧镜像 `travel-cards:git-<提交>`。共用 Nginx 的 travel 上游用 Docker DNS 动态解析（`resolve`，10 秒），容器重建换 IP 无需重载。
+- 生产：<https://travel.keyi.win>，运行 `362bad3`（2026-12-02 精简发布链路与构建缓存），OAuth 启用。回退：`npm run deploy -- 6aca942 --skip-tests`，本机保留旧镜像 `travel-cards:git-<提交>`。共用 Nginx 的 travel 上游用 Docker DNS 动态解析（`resolve`，10 秒），容器重建换 IP 无需重载。
 - 已实现：Next.js 16、Auth.js、MongoDB；攻略 CRUD／发布／撤回；R2 封面及 GPX/KML/PDF 附件；应用内 Gemini + Google Search 候选助手（只生成待采纳草稿）。
 - MCP：正式入口 `/mcp`，七个工具（list/get/create/update/publish、`upload_image`、`upload_attachment`），OAuth/DCR/PKCE 与管理员同意／撤销，受限令牌不可删除或管理配置，每令牌 120 次/分钟；已通过 `@modelcontextprotocol/server` 切换为仅支持 `2026-07-28` 现代协议（不再兼容旧握手）。
 - 待做：`2026-07-28` 现代协议下真实 Gemini 网页／手机端可用性复验；非敏感配置后台。
