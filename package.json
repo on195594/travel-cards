@@ -13,7 +13,7 @@
     "typecheck": "rm -rf .next/types && next typegen && tsc --noEmit",
     "test:oauth": "MCP_OAUTH_ENABLED=true TRAVEL_CARDS_OAUTH_SMOKE=true ./scripts/with-test-mongo.sh ./scripts/http-smoke.sh",
     "test:recovery": "./scripts/with-test-mongo.sh node scripts/recovery-smoke.mjs",
-    "test:watch": "./scripts/with-test-mongo.sh vitest",
+    "test:watch": "./scripts/with-test-mongo.sh --watch vitest",
     "deploy": "./scripts/deploy.sh",
     "verify": "npm run lint && npm run typecheck && npm test && npm run build && docker compose config >/dev/null"
   },

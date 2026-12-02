@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+watch=false
+if [[ "${1:-}" == --watch ]]; then
+  watch=true
+  shift
+fi
+test_pid=""
+
 run_id="$(date +%s)_$$"
 container="travel-cards-test-${run_id//_/-}"
 database="travel_cards_test_${run_id}"
@@ -13,10 +20,20 @@ cleanup() {
       printf 'Refusing to remove unowned MongoDB container %s\n' "$container" >&2
       return 1
     fi
-    docker rm -f "$container" >/dev/null
+    docker rm -fv "$container" >/dev/null
   fi
 }
-trap cleanup EXIT INT TERM
+
+interrupt() {
+  if [[ -n "$test_pid" ]]; then
+    kill -TERM "$test_pid" 2>/dev/null || true
+    wait "$test_pid" || true
+  fi
+  exit "$1"
+}
+trap cleanup EXIT
+trap 'interrupt 130' INT
+trap 'interrupt 143' TERM
 
 docker run -d --name "$container" --label "$label" -p 127.0.0.1::27017 mongo:8 --quiet >/dev/null
 mapping="$(docker port "$container" 27017/tcp)"
@@ -38,4 +55,11 @@ if [[ "$ready" != true ]]; then
   exit 1
 fi
 
-"$@"
+if [[ "$watch" == true ]]; then
+  "$@"
+else
+  # Wait in the shell so signal traps can stop the entire timed command group.
+  timeout --kill-after=10s 15m "$@" &
+  test_pid=$!
+  wait "$test_pid"
+fi

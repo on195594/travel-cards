@@ -74,7 +74,7 @@ docker compose down            # 不会停止共用 MongoDB
 
 ## 验证
 
-测试会创建并清理专用临时 MongoDB，不连生产实例：
+测试会创建并清理专用临时 MongoDB 及其匿名卷，不连生产实例。单次测试命令使用 GNU `timeout` 限时 15 分钟；交互式 `npm run test:watch` 不限时：
 
 - `npm test`：Vitest 单元与集成（不要直接跑 `vitest`）
 - `npm run lint`、`npm run typecheck`、`npm run build`
