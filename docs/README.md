@@ -8,11 +8,9 @@
 | [../SPEC.md](../SPEC.md) | 产品行为、数据结构与权限的权威契约 |
 | [../PRODUCT.md](../PRODUCT.md) | 产品定位与原则 |
 | [../AGENTS.md](../AGENTS.md) | 实施与验证约束 |
-| [frontend.md](./frontend.md) | 现有 UI 技术事实与验证约定 |
-| [backup-restore.md](./backup-restore.md) | 数据／图片恢复边界与共享 MongoDB 所有权 |
-| [roadmaps/ai-client-integration.md](./roadmaps/ai-client-integration.md) | 外部 AI 接入的真实客户端验收、Gemini 限制与下一步 |
-
-历史发布记录、审查原文、清理记录与早期决策/排障/迁移路线图及 `.hermes/plans/` 已从工作树移除，需要时用 `git log -- docs/` 查找。
+| [frontend.md](./frontend.md) | 视觉系统与 UI 约定 |
+| [backup-restore.md](./backup-restore.md) | 共享 MongoDB 的边界与恢复 |
+| [roadmaps/ai-client-integration.md](./roadmaps/ai-client-integration.md) | 外部 AI 接入的验收状态与 Gemini 约束 |
 
 ## 源码和运行目录
 
