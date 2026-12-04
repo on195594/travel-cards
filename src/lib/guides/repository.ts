@@ -21,6 +21,7 @@ const itineraryMongooseSchema = new Schema(
   {
     day: { type: Number, required: true },
     title: { type: String, required: true },
+    dayIntro: String,
     items: { type: [itemMongooseSchema], default: [] },
   },
   { _id: false }

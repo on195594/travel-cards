@@ -63,62 +63,24 @@ export function renderInlines(text: string): React.ReactNode {
   });
 }
 
-function parseTable(lines: string[]): {
-  headers: string[];
-  alignments: Array<"left" | "center" | "right">;
-  rows: string[][];
-} | null {
-  if (lines.length < 2) return null;
-  const headerLine = lines[0].trim();
-  const sepLine = lines[1].trim();
-  if (!headerLine.startsWith("|") || !sepLine.startsWith("|")) return null;
-  if (!/^[|:\s-]+$/.test(sepLine)) return null;
-
-  const splitRow = (line: string) => {
-    const raw = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-    return raw.split("|").map((cell) => cell.trim());
-  };
-
-  const headers = splitRow(headerLine);
-  const sepCells = splitRow(sepLine);
-  if (headers.length === 0 || headers.length !== sepCells.length) return null;
-
-  const alignments = sepCells.map((cell) => {
-    const left = cell.startsWith(":");
-    const right = cell.endsWith(":");
-    if (left && right) return "center";
-    if (right) return "right";
-    return "left";
-  });
-
-  const rows = lines.slice(2).map((line) => {
-    const cells = splitRow(line);
-    while (cells.length < headers.length) {
-      cells.push("");
-    }
-    return cells.slice(0, headers.length);
-  });
-  return { headers, alignments, rows };
+function splitTableRow(line: string) {
+  return line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "")
+    .split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, "|"));
 }
 
-function isTableStart(lines: string[], index: number): boolean {
-  if (index + 1 >= lines.length) return false;
-  const header = lines[index].trim();
-  const sep = lines[index + 1].trim();
-  if (!header.startsWith("|") || !sep.startsWith("|")) return false;
-  return /^[|:\s-]+$/.test(sep);
+function tableHeader(lines: string[], index: number) {
+  const delimiter = lines[index + 1];
+  if (!delimiter || !/^[|:\s-]+$/.test(delimiter) || startsBlock(lines[index])) return;
+  if (!/(?<!\\)\|/.test(lines[index]) && !delimiter.includes("|")) return;
+  const headers = splitTableRow(lines[index]);
+  const cells = splitTableRow(delimiter);
+  if (cells.length !== headers.length || !cells.every(cell => /^:?-+:?$/.test(cell))) return;
+  const alignments = cells.map(cell => cell.endsWith(":") ? (cell.startsWith(":") ? "center" : "right") : "left");
+  return { headers, alignments };
 }
 
-function isSpecialBlockStart(lines: string[], index: number): boolean {
-  if (index >= lines.length) return false;
-  const line = lines[index];
-  const trimmed = line.trim();
-  if (!trimmed) return true;
-  if (/^####\s+/.test(trimmed)) return true;
-  if (/^\s*[-*]\s+/.test(line)) return true;
-  if (/^\s*\d+\.\s+/.test(line)) return true;
-  if (isTableStart(lines, index)) return true;
-  return false;
+function startsBlock(line: string): boolean {
+  return !line.trim() || /^\s*(?:#{1,6}(?:\s|$)|[-*+]\s+|\d+[.)]\s+|>|`{3,}|~{3,})/.test(line);
 }
 
 function renderBlocks(lines: string[]): React.ReactNode[] {
@@ -134,55 +96,46 @@ function renderBlocks(lines: string[]): React.ReactNode[] {
       continue;
     }
 
-    // Markdown Table
-    if (isTableStart(lines, i)) {
-      const tableLines: string[] = [];
-      let j = i;
-      while (j < lines.length && lines[j].trim().startsWith("|")) {
-        tableLines.push(lines[j]);
-        j++;
-      }
-      const tableData = parseTable(tableLines);
-      if (tableData) {
-        elements.push(
-          <div className="table-wrapper" key={`table-${elements.length}`}>
-            <table className="markdown-table">
-              <thead>
-                <tr>
-                  {tableData.headers.map((h, colIdx) => (
-                    <th key={colIdx} style={{ textAlign: tableData.alignments[colIdx] }}>
-                      {renderInlines(h)}
-                    </th>
+    const header = tableHeader(lines, i);
+    if (header) {
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && !startsBlock(lines[i])) rows.push(splitTableRow(lines[i++]));
+      elements.push(
+        <div className="table-wrapper" key={`table-${elements.length}`}>
+          <table className="markdown-table">
+            <thead>
+              <tr>
+                {header.headers.map((h, colIdx) => (
+                  <th key={colIdx} style={{ textAlign: header.alignments[colIdx] }}>
+                    {renderInlines(h)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, rowIdx) => (
+                <tr key={rowIdx}>
+                  {header.headers.map((_, colIdx) => (
+                    <td key={colIdx} style={{ textAlign: header.alignments[colIdx] }}>
+                      {renderInlines(row[colIdx] ?? "")}
+                    </td>
                   ))}
                 </tr>
-              </thead>
-              <tbody>
-                {tableData.rows.map((row, rowIdx) => (
-                  <tr key={rowIdx}>
-                    {row.map((cell, colIdx) => (
-                      <td key={colIdx} style={{ textAlign: tableData.alignments[colIdx] }}>
-                        {renderInlines(cell)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
-        i = j;
-        continue;
-      }
-      // If tableData is null (e.g. malformed header/sep mismatch), do not advance j;
-      // fall through to paragraph/fallback so lines are rendered and i advances.
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
     }
 
-    // Sub-headings (H4)
-    const h4Match = trimmed.match(/^####\s+(.+)$/);
-    if (h4Match) {
+    // Child headings inside the current disclosure.
+    const subheading = trimmed.match(/^#{3,4}\s+(.+)$/);
+    if (subheading) {
       elements.push(
         <h4 className="markdown-h4" key={`h4-${elements.length}`}>
-          {renderInlines(h4Match[1])}
+          {renderInlines(subheading[1])}
         </h4>
       );
       i++;
@@ -241,7 +194,7 @@ function renderBlocks(lines: string[]): React.ReactNode[] {
 
     // Paragraph & Fallback (guaranteed to advance i by at least 1)
     const paraLines: string[] = [];
-    while (i < lines.length && !isSpecialBlockStart(lines, i)) {
+    while (i < lines.length && !startsBlock(lines[i]) && !tableHeader(lines, i)) {
       paraLines.push(lines[i]);
       i++;
     }
@@ -272,24 +225,19 @@ export function MarkdownContent({ content, className = "" }: { content: string; 
   if (!content || !content.trim()) return null;
 
   const lines = content.replace(/\r\n/g, "\n").split("\n");
-  const hasH3 = lines.some((l) => /^###\s+/.test(l.trim()));
-
-  if (!hasH3) {
-    return <div className={`markdown-body ${className}`}>{renderBlocks(lines)}</div>;
-  }
-
-  // Split into sub-sections by `### `
+  // Keep introductory prose/tables visible; use native disclosure for named groups.
+  const heading = lines.some(line => /^##\s+\S/.test(line.trim())) ? /^##\s+(.+)$/ : /^###\s+(.+)$/;
   const sections: Array<{ title?: string; lines: string[] }> = [];
   let currentTitle: string | undefined;
   let currentLines: string[] = [];
 
   for (const line of lines) {
-    const h3Match = line.trim().match(/^###\s+(.+)$/);
-    if (h3Match) {
-      if (currentTitle !== undefined || currentLines.length > 0) {
+    const match = line.trim().match(heading);
+    if (match) {
+      if (currentTitle !== undefined || currentLines.some(line => line.trim())) {
         sections.push({ title: currentTitle, lines: currentLines });
       }
-      currentTitle = h3Match[1].trim();
+      currentTitle = match[1].trim();
       currentLines = [];
     } else {
       currentLines.push(line);
@@ -299,15 +247,16 @@ export function MarkdownContent({ content, className = "" }: { content: string; 
     sections.push({ title: currentTitle, lines: currentLines });
   }
 
+  const firstGroup = sections.findIndex(section => section.title !== undefined);
   return (
     <div className={`markdown-body ${className}`}>
       {sections.map((sec, idx) => {
         if (!sec.title) {
-          // Introductory text before first H3
+          // Introductory text before the first group
           return <div key={`intro-${idx}`}>{renderBlocks(sec.lines)}</div>;
         }
         return (
-          <details className="sub-section-accordion" open key={`sec-${idx}`}>
+          <details className="sub-section-accordion" open={idx === firstGroup} key={`sec-${idx}`}>
             <summary className="sub-section-summary">
               <span className="summary-title">{renderInlines(sec.title)}</span>
               <span className="accordion-chevron" aria-hidden="true">▾</span>

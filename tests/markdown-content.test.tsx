@@ -35,6 +35,7 @@ describe("MarkdownContent renderer", () => {
 
     const html = renderToString(<MarkdownContent content={markdown} />);
     expect(html).toContain("<details class=\"sub-section-accordion\" open=\"\"");
+    expect(html.match(/<details[^>]* open=""/g)).toHaveLength(1);
     expect(html).toContain("自驾导航规范");
     expect(html).toContain("核心航点汇总");
     expect(html).toContain("<table class=\"markdown-table\">");
@@ -87,6 +88,38 @@ describe("MarkdownContent renderer", () => {
     expect(html).toContain("孤立竖线行");
     expect(html).toContain("表头一");
     expect(html).toContain("普通正文");
+  });
+
+  it("renders GFM rows without outer pipes, preserving escaped pipes and column alignment", () => {
+    const html = renderToString(<MarkdownContent content={String.raw`## 方案比较
+路线 | 里程
+:-- | --:
+东线\|西线 | 12 km | 忽略
+`} />);
+    expect(html).toContain('<summary class="sub-section-summary">');
+    expect(html).toContain('<td style="text-align:left">东线|西线</td>');
+    expect(html).toContain('<td style="text-align:right">12 km</td>');
+    expect(html).not.toContain("忽略");
+  });
+
+  it("keeps hyphen placeholders inside the table and stops before a block quote", () => {
+    const body = "| 日期 | 住宿 |\n| --- | --- |\n| D1 | 客栈 |\n| - | - |\n| D2 | 旅馆 |\n> 出发前复核。";
+    const html = renderToString(<MarkdownContent content={body} />);
+    expect(html.match(/<table\b/g)).toHaveLength(1);
+    expect(html.match(/<tr>/g)).toHaveLength(4);
+    expect(html).toContain('<td style="text-align:left">-</td>');
+    expect(html.indexOf("出发前复核")).toBeGreaterThan(html.indexOf("</table>"));
+    expect(renderToString(<MarkdownContent content={"方案 A\\|B\n---"} />)).not.toContain("<table");
+  });
+
+  it("shows child headings inside their parent disclosure instead of opening an empty panel", () => {
+    const body = "## 住宿分区\n### 城区\n酒店 A\n### 景区口\n民宿 B\n## 交通\n班车";
+    const html = renderToString(<MarkdownContent content={body} />);
+    expect(html.match(/<details\b/g)).toHaveLength(2);
+    const first = html.slice(0, html.indexOf("</details>"));
+    expect(first).toContain('open=""');
+    expect(first).toContain("城区</h4>");
+    expect(first).toContain("民宿 B");
   });
 
   it("pads table rows when row has fewer columns than header", () => {

@@ -196,6 +196,35 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
     }));
   });
 
+  it("round-trips optional introductions, selected sections and only the supplied prose in a patch", async () => {
+    const url = "https://example.test/航点_(A)➔B";
+    const sources = [{ ...draft.sources[0], url }];
+    const section = { kind: "other", title: "甲⮂乙", body: `[甲➔乙](${url})` };
+    const sections = ["transport", "food", "budget"].map(kind => ({ ...section, kind }));
+    const day = { day: 1, title: "慢行➝山口", items: [{ place: "甲➜乙", description: "首段➞  \n\n\n\n次段" }] };
+    const created = textPayload(await callTool(actor, "create_guide", {
+      ...draft, title: "甲➔乙", excerpt: undefined, summary: "避开⇌车流", sources, sections,
+      itinerary: [{ ...day, dayIntro: "上午⟷下午留白" }],
+    })).guide;
+    expect(await getGuideById(created.id)).toMatchObject({
+      title: "甲→乙", excerpt: "避开↔车流", sources,
+      sections: sections.map(s => ({ ...s, title: "甲↔乙", body: `[甲→乙](${url})` })),
+      itinerary: [{ title: "慢行→山口", dayIntro: "上午↔下午留白", items: [{ place: "甲→乙", description: "首段→\n\n次段" }] }],
+    });
+    await callTool(actor, "update_guide", { id: created.id, expectedRevision: 1, summary: "山脚⟹山顶" });
+    expect(await getGuideById(created.id)).toMatchObject({
+      revision: 2, excerpt: "山脚→山顶", itinerary: created.itinerary, sections: created.sections, sources,
+    });
+    await callTool(actor, "update_guide", {
+      id: created.id, expectedRevision: 2, sections, itinerary: [{ ...day, dayIntro: "  ", items: [{ ...day.items[0], tips: "绕过➔断路" }] }],
+    });
+    const saved = await getGuideById(created.id);
+    expect(saved.revision).toBe(3);
+    expect(saved.itinerary[0].dayIntro).toBeUndefined();
+    expect(saved.itinerary[0].items[0].tips).toBe("绕过→断路");
+    expect(saved.sections).toEqual(created.sections);
+  });
+
   it("publishes an inline PNG through the WebP pipeline and patches only supplied fields", async () => {
     vi.stubEnv("R2_ENDPOINT", "https://r2.example.test");
     vi.stubEnv("R2_BUCKET", "test");

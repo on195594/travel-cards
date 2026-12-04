@@ -5,6 +5,7 @@ import { logAdminAction } from "@/lib/admin";
 import { assertCapability, hasCapability, type AiGuideScope, type ApiActor } from "@/lib/capabilities";
 import { getGuideById, getGuideBySlug, patchGuide, listAdminGuides, publishGuide, saveGuideFromCreateInput, updateGuide } from "@/lib/guides/service";
 import {
+  checkDayNumbers,
   expectedRevisionSchema,
   guideCreateInputSchema,
   guidePatchSchema,
@@ -14,6 +15,7 @@ import {
   type GuideAttachment,
 } from "@/lib/guides/schema";
 import { getSiteOrigin } from "@/lib/env";
+import { normalizeGuideText } from "@/lib/guides/typography";
 import { HttpError } from "@/lib/http";
 import { MAX_ATTACHMENT_BYTES, uploadAttachment, validateAttachment, type AttachmentType } from "@/lib/storage/attachments";
 import { fetchAttachmentFromUrl } from "@/lib/storage/fetch-attachment";
@@ -93,21 +95,32 @@ function checkCover(v: CoverInput & { coverImage?: Guide["coverImage"] }, ctx: z
   if (v.coverImage && (v.coverImageUrl || v.coverImageBase64 || v.coverImageAlt)) ctx.addIssue({ code: "custom", path: ["coverImage"], message: "已有 coverImage 不能与其他封面参数同时提供" });
 }
 
+const excerptHelp = "仅用 1–2 句（建议 80 字以内）写核心亮点与决策结论，不重复每日明细、天气预报或预算细账。";
+const excerptFields = {
+  excerpt: guidePatchSchema.shape.excerpt.describe(excerptHelp),
+  summary: guidePatchSchema.shape.excerpt.describe("excerpt 的别名。" + excerptHelp),
+};
+const sectionsHelp = "按需传入 2–6 个真正有独立信息增量的专题，无需为了凑齐全部枚举而传入空泛或与行程重复的板块。";
+const singleExcerpt = (v: { summary?: string; excerpt?: string }) => v.summary === undefined || v.excerpt === undefined;
+const excerptConflict = { path: ["summary"], message: "summary 和 excerpt 只能提供一个" };
+
 const inputs = {
   list_guides: z.object({ q: z.string().trim().max(MAX_SEARCH_QUERY_LENGTH).optional(), limit: z.number().int().min(1).max(100).optional() }).strict(),
   get_guide: z.object({ id }).strict(),
-  create_guide: guideCreateInputSchema.safeExtend({
+  create_guide: z.strictObject({
+    ...guideCreateInputSchema.shape,
+    ...excerptFields, sections: guideCreateInputSchema.shape.sections.describe(sectionsHelp),
     responseMode,
     upsertBySlug: z.boolean().default(false).describe("With an explicit slug, replace the matching guide (requires guide.update) instead of creating a duplicate."),
     ...coverInput.shape,
-  }).strict().superRefine(checkCover)
+  }).superRefine(checkDayNumbers).superRefine(checkCover).refine(singleExcerpt, excerptConflict)
     .refine((v) => !v.coverImageAlt || v.coverImageUrl || v.coverImageBase64, { path: ["coverImageAlt"], message: "提供封面描述时必须提供封面图片" }),
   update_guide: guidePatchSchema.extend({
     ...coverInput.shape, id: id.optional(), responseMode, publish: z.boolean().optional(),
-    summary: guidePatchSchema.shape.excerpt.describe("Alias for excerpt."),
+    ...excerptFields, sections: guidePatchSchema.shape.sections.describe(sectionsHelp),
   }).strict().superRefine(checkCover)
     .refine((v) => v.id || v.slug, { path: ["id"], message: "请提供 id 或 slug 定位攻略" })
-    .refine((v) => v.summary === undefined || v.excerpt === undefined, { path: ["summary"], message: "summary 和 excerpt 只能提供一个" }),
+    .refine(singleExcerpt, excerptConflict),
   publish_guide: expectedRevisionSchema.extend({ id, responseMode }).strict(),
   upload_image: z.object({
     url: z.string().trim().url().max(2048).optional(),
@@ -269,14 +282,14 @@ const tools: readonly ToolEntry[] = [
     "guide.create",
     false,
     "Create a travel guide. When publication is intended, use publish:true to create and publish in one call (requires guide.publish); status:published also works. Supply coverImageUrl (public HTTPS) or coverImageBase64, with coverImageAlt to upload the cover in the same call (requires image.upload), or pass a stored coverImage. The result includes the saved guide and revision, so no confirmation read is needed. Sources are client-supplied references, not verified Gemini grounding. This creates content; never retry blindly after an ambiguous failure. Respect the client's confirmation.",
-    async (actor, { responseMode: mode, coverImageUrl, coverImageBase64, coverImageMimeType, coverImageAlt, upsertBySlug, ...values }) => {
+    async (actor, { responseMode: mode, coverImageUrl, coverImageBase64, coverImageMimeType, coverImageAlt, upsertBySlug, summary, ...values }) => {
       if (values.publish === true || values.status === "published") assertCapability(actor, "guide.publish");
       if (upsertBySlug && values.slug) assertCapability(actor, "guide.update");
       if (coverImageUrl || coverImageBase64) {
         assertCapability(actor, "image.upload");
         values.coverImage = await uploadCover({ url: coverImageUrl, data: coverImageBase64, mime: coverImageMimeType }, coverImageAlt ?? "", coverImageUrl ? "coverImageUrl" : "coverImageBase64");
       }
-      const guide = await saveGuideFromCreateInput(values, upsertBySlug);
+      const guide = await saveGuideFromCreateInput(normalizeGuideText({ ...values, excerpt: values.excerpt ?? summary ?? "" }), upsertBySlug);
       const created = guide.revision === 1;
       logAdminAction(actor, created ? "guide.create" : "guide.update", guide.id, created ? null : guide.revision - 1, guide.revision);
       return { guide: guideResult(guide, mode) };
@@ -300,7 +313,7 @@ const tools: readonly ToolEntry[] = [
         if (!current.coverImage) invalidField("coverImageAlt", "请先提供封面图片");
         patch.coverImage = { ...current.coverImage, alt: coverImageAlt };
       }
-      const guide = await patchGuide(current, patch, publish);
+      const guide = await patchGuide(current, normalizeGuideText(patch), publish);
       logAdminAction(actor, "guide.update", guide.id, guide.revision - 1, guide.revision);
       return { guide: guideResult(guide, mode) };
     },

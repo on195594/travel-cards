@@ -170,6 +170,7 @@ export default async function GuidePage({ params }: Props) {
                   </div>
                   <div className="row-main">
                     <h3 className="day-title">{dayDisplayTitle}</h3>
+                    {day.dayIntro && <p className="day-intro">{day.dayIntro}</p>}
                     <ol className="timeline-list">
                       {day.items.map((item, index) => (
                         <li className="timeline-item" key={`${item.place}-${index}`}>
@@ -178,7 +179,7 @@ export default async function GuidePage({ params }: Props) {
                             <strong className="place-name">{item.place}</strong>
                           </p>
                           <p className="item-desc">{item.description}</p>
-                          {item.tips && <p className="tip">提示：{item.tips}</p>}
+                          {item.tips?.trim() && <p className="timeline-note">提醒：{item.tips}</p>}
                         </li>
                       ))}
                     </ol>

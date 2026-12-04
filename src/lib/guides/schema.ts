@@ -47,18 +47,20 @@ export const sourceRefSchema = z.object({
 export const itineraryDaySchema = z.object({
   day: z.number().int().min(1),
   title: z.string().trim().min(1).max(200),
+  dayIntro: z.string().trim().optional().overwrite(value => value || undefined)
+    .describe("可选，1–2 句概括当日整体节奏与取舍逻辑，避免塞入结构化标签。"),
   items: z.array(z.object({
     time: z.string().max(50).optional(),
     place: z.string().trim().min(1).max(200),
     description: z.string().trim().min(1).max(5000),
-    tips: z.string().max(2000).optional(),
+    tips: z.string().max(2000).optional().describe("仅当该节点有错过闭馆、走错高速口等高代价踩坑风险时填写单句提醒；常规节点省略，整篇带提示的节点占比不超过 30%。"),
   })),
 });
 
 export const sectionSchema = z.object({
   kind: z.enum(["transport", "stay", "food", "budget", "safety", "other"]),
   title: z.string().trim().min(1).max(200),
-  body: z.string().trim().min(1).max(10000),
+  body: z.string().trim().min(1).max(10000).describe("支持标准 GFM Markdown 表格（| 列1 | 列2 | 加分隔行）和小标题。用 ## / ### 分组备查清单，不用全角竖线（｜）拼伪表格。"),
 });
 
 const imageAssetSchema = z.object({

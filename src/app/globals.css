@@ -8,8 +8,9 @@
  * body sizes (lg / md / sm); display titles and brand wordmark exempt.
  */
 :root {
-  --font-sans: "Lato", "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", "Source Han Serif", Georgia, serif;
+  --font-symbols: "Apple Symbols", "Segoe UI Symbol", "Noto Sans Symbols 2";
+  --font-sans: "Lato", "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, system-ui, var(--font-symbols), sans-serif;
+  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", "Source Han Serif", Georgia, var(--font-symbols), "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", serif;
   --text-lg: 1.375rem;
   --text-md: 1rem;
   --text-sm: 0.875rem;

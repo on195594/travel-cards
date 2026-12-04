@@ -59,6 +59,7 @@
 - 写工具标 `readOnlyHint: false`、`destructiveHint: true`，可能抓取外部 URL 的工具（含 `create_guide` 与 `update_guide`）标 `openWorldHint: true`。
 - 所有工具成功时，`content[0].text` 是完整载荷的 JSON，与 `structuredContent` 相同。写入结果的 `guide.publicUrl` 只在已发布时给出，草稿为 `null`。
 - `create_guide` 和 `update_guide` 均可用 `coverImageUrl`（公开 HTTPS）或 `coverImageBase64` 代替已有 `coverImage`；两种来源互斥，均需 `image.upload`。Base64 支持纯编码或 data URI，解码后不超过 4 MiB，仅 JPEG、PNG、WebP；可选 `coverImageMimeType` 必须与图片一致。下载、转码或上传失败不写攻略。`upload_image` 返回原图的 `url` 和含变体的 `coverImage`。
+- MCP 创建与更新的简介可写 `excerpt` 或 `summary`（不可同时提供）。写入时仅规整提供的行文箭头和段落空白，不改链接目标或未传字段。`itinerary[].dayIntro` 可省略；专题按需提供，正文支持 GFM 表格与小标题分组。
 - `update_guide` 携带 `expectedRevision`，按 id 或当前 slug 定位；带 id 时仍可修改未锁定的 slug。只替换显式提供的顶层字段，数组整项替换；`summary` 是 `excerpt` 的别名，不能同时提供。可单改 `coverImageAlt`；换图未指定 alt 时沿用已有描述。`publish: true` 可与修改一起原子发布，仍需非空 alt 及 `guide.publish`。
 - `create_guide` 显式 slug 加 `upsertBySlug: true` 需要 `guide.update`，同 slug 时按创建输入覆盖内容，保留已发布状态并递增 revision；默认仍拒绝重复 slug。
 - 无状态入口不要求 Session ID。携带未知 ID 返回 404 `SESSION_NOT_FOUND`，去掉该头即可重连；无效凭证优先返回 401 `invalid_token`。错误正文含 `error.code` 和 `error.message`。
@@ -107,6 +108,7 @@ type SourceRef = { title: string; url: string; accessedAt: string; citedText?: s
 type ItineraryDay = {
   day: number;
   title: string;
+  dayIntro?: string;
   items: Array<{ time?: string; place: string; description: string; tips?: string }>;
 };
 

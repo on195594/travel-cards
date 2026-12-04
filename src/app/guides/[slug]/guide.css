@@ -89,6 +89,9 @@
 .cover-original:hover { color: var(--accent); text-decoration: underline; }
 
 /* Sticky section TOC */
+/* Detail pages use target margins for the TOC, not the global site-header offset. */
+html:has(.detail-banner) { scroll-padding-top: 0; }
+.page-main { --toc-height: 3.25rem; }
 .toc {
   position: sticky;
   top: 0;
@@ -113,7 +116,7 @@
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
-  min-height: 50px;
+  min-height: calc(var(--toc-height) - 2px);
   border-bottom: 2px solid transparent;
   color: var(--ink-secondary);
   font-size: var(--text-sm);
@@ -139,8 +142,8 @@
   gap: 3rem;
   padding-block: 2.5rem;
   border-top: 1px solid var(--border);
-  scroll-margin-top: 4.5rem;
 }
+.article :is(.guide-row, .itinerary-section)[id] { scroll-margin-top: calc(var(--toc-height) + 0.5rem); }
 .itinerary-section > .guide-row:first-of-type { border-top: 0; }
 .row-aside {
   display: flex;
@@ -185,6 +188,13 @@
   line-height: 1.4;
 }
 
+.day-intro {
+  max-width: 65ch;
+  margin: -0.75rem 0 1.5rem;
+  color: var(--ink-secondary);
+  line-height: 1.75;
+}
+
 .timeline-list {
   margin: 0;
   padding: 0 0 0 1.6rem;
@@ -221,12 +231,20 @@
 }
 .place-name { font-weight: 800; }
 .item-desc {
+  white-space: pre-line;
   max-width: 65ch;
   margin: 0;
   color: var(--ink-secondary);
   line-height: 1.85;
 }
 
+.timeline-note {
+  max-width: 65ch;
+  margin: 0.4rem 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
 .tip, .warning {
   max-width: 65ch;
   margin: 0.85rem 0 0;
@@ -238,7 +256,6 @@
   line-height: 1.7;
 }
 .tip {
-  border-color: var(--border);
   border-left-color: var(--accent);
   background: var(--surface);
   color: var(--ink-secondary);
@@ -312,7 +329,8 @@
   background: var(--surface);
 }
 .markdown-table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   font-size: var(--text-sm);
   line-height: 1.6;
@@ -326,7 +344,10 @@
   font-weight: 800;
   white-space: nowrap;
 }
+.markdown-table :is(th, td) + :is(th, td) { border-left: 1px solid var(--border); }
 .markdown-table td {
+  max-width: 36ch;
+  overflow-wrap: anywhere;
   border-bottom: 1px solid var(--border);
   color: var(--ink-secondary);
   padding: 0.75rem 1rem;
