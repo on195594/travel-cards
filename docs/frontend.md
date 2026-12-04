@@ -1,6 +1,6 @@
 # 前端视觉系统
 
-公开页面和管理后台共用“暖岩图志（Terracotta Atlas）”视觉系统，不另起一套 token 或组件。样式值以 `src/app/globals.css` 为准，产品行为见 [SPEC](../SPEC.md)。
+公开页面和管理后台共用“暖岩图志（Terracotta Atlas）”视觉系统，不另起一套 token 或组件。样式值以 `src/app/globals.css`（token、基础与共用组件）为准，详情页专属样式在 `src/app/guides/[slug]/guide.css`，后台在 `src/app/admin/admin.css`，产品行为见 [SPEC](../SPEC.md)。
 
 ## 入口
 

@@ -55,7 +55,7 @@
 **`/mcp` 协议**
 
 - 使用官方 `@modelcontextprotocol/server`，只支持 `2026-07-28` 协议；关闭旧协议回退、SSE、订阅与 `listChanged`。
-- 应用层负责：开关、CORS 与 Origin、OAuth 挑战（401 无效令牌，403 权限不足附 step-up scope）、2 MiB 有界读取、进入工具前的 scope 检查、每令牌 120 次/分钟持久限流（429 + `Retry-After`）和 `no-store`。
+- 应用层负责：开关、CORS 与 Origin、OAuth 挑战（401 无效令牌，403 权限不足附 step-up scope）、2 MiB 有界读取、进入工具前的 scope 检查、每令牌 120 次/分钟的进程内限流（429 + `Retry-After`；单容器部署，重启清零）和 `no-store`。
 - 写工具标 `readOnlyHint: false`、`destructiveHint: true`，上传工具标 `openWorldHint: true`。
 - 业务错误（409、404 等）原样返回，不自动重试。`list_guides` 支持 `q`、`limit`（1–100，默认 100）并返回 `hasMore`；写工具可选 `responseMode: "summary"`。
 
@@ -72,6 +72,7 @@
 - 卡片就是同一篇攻略的列表卡片、Open Graph 预览和详情页（`/guides/[slug]`），不另建 Card 模型。
 - 详情页含逐日行程、实用章节目录、附件下载、来源（含访问时间）和复制链接。
 - 图片保留原图，并生成 480/960/1600px WebP（不放大，动画取首帧），按显示宽度选用。图片对象用唯一键和长期不可变缓存；攻略 HTML 与 API 为 `no-store`。
+- 首页列表、目的地、详情和 sitemap 读取服务端数据缓存；攻略的任何写入都立即使其失效，下一次访问读到最新数据。搜索结果不缓存。
 
 ### 4.3 应用内 AI 助手
 

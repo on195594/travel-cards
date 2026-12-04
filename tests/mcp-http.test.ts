@@ -92,7 +92,6 @@ afterEach(async () => {
     await db.collection(c).deleteMany({});
   }
   await db.collection("guides").deleteMany({ slug: /^mcp-http-/ });
-  await db.collection<{ _id: string }>("mcp_tool_rate_limits").deleteMany({ _id: /^mcp-grant:/ });
 });
 
 afterAll(async () => {
@@ -138,22 +137,13 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     const now = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(now);
     const label = `mcp-grant:${writer.grantId}`;
-    await consumeMcpToolCall(label);
-    const counters = ownedDb().collection<{ _id: string; count: number }>("mcp_tool_rate_limits");
-    await counters.updateOne({ _id: `${label}:${Math.floor(now / 60_000)}` }, { $set: { count: MCP_TOOL_CALLS_PER_MINUTE } });
+    for (let i = 0; i < MCP_TOOL_CALLS_PER_MINUTE; i += 1) consumeMcpToolCall(label);
 
     const limited = await postGemini(request(writer.accessToken, rpc("tools/call", { name: "create_guide", arguments: draft }), { Origin: gemini }));
     expect(limited.status).toBe(429);
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
     expect((await limited.json()).error.code).toBe(429);
 
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.spyOn(mongoose.models.McpToolRateLimit, "findOneAndUpdate").mockImplementationOnce(() => {
-      throw new Error("fake counter failure");
-    });
-    const unavailable = await postGemini(request(writer.accessToken, rpc("tools/call", { name: "create_guide", arguments: draft }), { Origin: gemini }));
-    expect(unavailable.status).toBe(500);
-    expect((await unavailable.json()).error.code).toBe(-32603);
     expect(await ownedDb().collection("guides").countDocuments({ slug: /^mcp-http-/ })).toBe(0);
   });
 
@@ -373,10 +363,7 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     const now = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(now);
     const label = `mcp-grant:${g.grantId}`;
-    await consumeMcpToolCall(label);
-    const db = ownedDb().collection<{ _id: string; count: number }>("mcp_tool_rate_limits");
-    const seeded = await db.updateOne({ _id: `${label}:${Math.floor(now / 60_000)}` }, { $set: { count: MCP_TOOL_CALLS_PER_MINUTE } });
-    expect(seeded.matchedCount).toBe(1);
+    for (let i = 0; i < MCP_TOOL_CALLS_PER_MINUTE; i += 1) consumeMcpToolCall(label);
 
     const limited = await call(g.accessToken, "create_guide", draft);
     expect(limited.response.status).toBe(429);
@@ -387,15 +374,6 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     const other = await grant();
     expect((await call(other.accessToken, "list_guides")).response.status).toBe(200);
 
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.spyOn(mongoose.models.McpToolRateLimit, "findOneAndUpdate").mockImplementationOnce(() => {
-      throw new Error("fake counter storage failure");
-    });
-    const unavailable = await call(other.accessToken, "create_guide", draft);
-    expect(unavailable.response.status).toBe(500);
-    expect(unavailable.body).toMatchObject({ jsonrpc: "2.0", id: 1, error: { code: -32603 } });
-    expect(unavailable.body).not.toHaveProperty("result");
-    expect(console.error).toHaveBeenLastCalledWith("MCP rate limit failed", "Error");
     expect(await ownedDb().collection("guides").countDocuments({ slug: /^mcp-http-/ })).toBe(0);
   });
 

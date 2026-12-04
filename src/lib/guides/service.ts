@@ -1,3 +1,4 @@
+import { revalidateTag } from "next/cache";
 import { HttpError } from "@/lib/http";
 import {
   guideCreateInputSchema,
@@ -26,7 +27,16 @@ import {
 export {
   findPublishedDestinations as listPublishedDestinations,
   findPublishedGuideBySlug as getPublishedGuideBySlug,
+  findPublishedSitemapEntries as listPublishedSitemapEntries,
 } from "./repository";
+
+export const PUBLISHED_GUIDES_TAG = "published-guides";
+
+// Every successful write expires the public data cache; the next visitor reads fresh data.
+function written<T>(result: T): T {
+  revalidateTag(PUBLISHED_GUIDES_TAG, { expire: 0 });
+  return result;
+}
 
 function searchQuery(options: GuideListOptions): string | undefined {
   const q = options.q?.trim();
@@ -101,13 +111,13 @@ export async function createGuide(input: unknown): Promise<Guide> {
     values.publish === true || values.status === "published";
   if (shouldPublish) validatePublish(values);
   const now = new Date();
-  return insertGuide({
+  return written(await insertGuide({
     ...values,
     status: shouldPublish ? "published" : "draft",
     revision: 1,
     publishedAt: shouldPublish ? now : undefined,
     slugLocked: shouldPublish ? true : undefined,
-  });
+  }));
 }
 
 export async function listPublishedGuides(
@@ -154,9 +164,9 @@ export async function updateGuide(id: string, input: unknown): Promise<Guide> {
     delete setValues.coverImage;
     unsetValues.coverImage = 1;
   }
-  return (
+  return written(
     (await updateGuideRecord(id, expectedRevision, setValues, unsetValues)) ??
-    conflictOrMissing(id)
+    (await conflictOrMissing(id))
   );
 }
 
@@ -168,8 +178,8 @@ export async function publishGuide(
   const current = await findByIdOrThrow(id);
   if (current.revision !== expectedRevision) return conflictOrMissing(id);
   validatePublish(current);
-  return (
-    (await setGuidePublished(id, expectedRevision)) ?? conflictOrMissing(id)
+  return written(
+    (await setGuidePublished(id, expectedRevision)) ?? (await conflictOrMissing(id))
   );
 }
 
@@ -180,12 +190,12 @@ export async function unpublishGuide(
   const { expectedRevision } = expectedRevisionSchema.parse(input);
   const current = await findByIdOrThrow(id);
   if (current.revision !== expectedRevision) return conflictOrMissing(id);
-  return (
+  return written(
     (await setGuideUnpublished(
       id,
       expectedRevision,
       current.status === "published"
-    )) ?? conflictOrMissing(id)
+    )) ?? (await conflictOrMissing(id))
   );
 }
 
@@ -194,7 +204,7 @@ export async function deleteGuide(
   input: unknown
 ): Promise<{ id: string; slug?: string; revision: number }> {
   const { expectedRevision } = expectedRevisionSchema.parse(input);
-  return (
-    (await deleteGuideRecord(id, expectedRevision)) ?? conflictOrMissing(id)
+  return written(
+    (await deleteGuideRecord(id, expectedRevision)) ?? (await conflictOrMissing(id))
   );
 }

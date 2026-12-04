@@ -1,187 +1,28 @@
 "use client";
-/* eslint-disable @next/next/no-img-element -- preview supports the configured R2/custom domain */
 /* eslint-disable @next/next/no-html-link-for-pages -- full navigation lets beforeunload protect unsaved edits */
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import type { Guide, GuideAnswer, GuideCandidate, GuideDraftInput, GuideAttachment, ImageUpload, SourceRef } from "@/lib/guides/schema";
-
-const blank: GuideDraftInput = {
-  title: "",
-  destination: "",
-  excerpt: "",
-  days: 1,
-  itinerary: [{ day: 1, title: "", items: [{ place: "", description: "" }] }],
-  sections: [],
-  sources: [],
-  attachments: [],
-};
-
-function contentOf(guide: Guide): GuideDraftInput {
-  return {
-    title: guide.title,
-    slug: guide.slug,
-    destination: guide.destination,
-    excerpt: guide.excerpt,
-    days: guide.days,
-    coverImage: guide.coverImage,
-    itinerary: guide.itinerary,
-    sections: guide.sections,
-    sources: guide.sources,
-    attachments: guide.attachments ?? [],
-  };
-}
-
-export function resizeGuideDays(current: GuideDraftInput, days: number): GuideDraftInput {
-  if (!Number.isInteger(days) || days < 1 || days > 365 || days === current.days) return current;
-  const removesContent = current.itinerary.some((day) => day.day > days && (
-    day.title.trim() || day.items.some((item) => Object.values(item).some((value) => value?.trim()))));
-  if (removesContent && !window.confirm(`缩短为 ${days} 天会删除第 ${days + 1} 天及之后已填写的行程，确定继续？`)) return current;
-  const byDay = new Map(current.itinerary.map((day) => [day.day, day]));
-  return {
-    ...current,
-    days,
-    itinerary: Array.from({ length: days }, (_, index) => byDay.get(index + 1)
-      ?? { day: index + 1, title: "", items: [{ place: "", description: "" }] }),
-  };
-}
-
-export function mergeSavedSnapshot(
-  current: GuideDraftInput,
-  sent: GuideDraftInput,
-  saved: Guide
-): GuideDraftInput {
-  const merged = contentOf(saved);
-  for (const key of new Set([
-    ...Object.keys(sent),
-    ...Object.keys(current),
-  ]) as Set<keyof GuideDraftInput>) {
-    if (JSON.stringify(current[key]) !== JSON.stringify(sent[key])) {
-      (merged as Record<string, unknown>)[key] = current[key];
-    }
-  }
-  return merged;
-}
-
-type ClientRequestResult<T> =
-  | { kind: "ok"; data: T }
-  | { kind: "error"; status: number; message: string };
-
-const LOST_RESPONSE = "请求失败或超时，结果未确认；请刷新页面核对后再继续。";
-
-function errorMessage(value: unknown): string | undefined {
-  if (!isRecord(value) || !isRecord(value.error)) return undefined;
-  const { message, issues } = value.error;
-  const labels: Record<string, string> = {
-    title: "标题", slug: "链接名称", destination: "目的地", excerpt: "简介", days: "天数",
-    coverImage: "封面图片", alt: "图片描述", itinerary: "逐日行程", items: "地点安排",
-    time: "时间", place: "地点", description: "说明", tips: "提示", sections: "实用章节",
-    kind: "类型", body: "正文", sources: "来源", url: "URL", accessedAt: "访问时间", citedText: "引用内容",
-    attachments: "附件", name: "附件名称",
-  };
-  const details = Array.isArray(issues) ? issues.filter(isRecord).map((issue) => {
-    const path = Array.isArray(issue.path) ? issue.path : [];
-    const field = path.map((part, index) => typeof part === "number"
-      ? `第 ${part + 1} ${path[index - 1] === "itinerary" ? "天" : "项"}`
-      : labels[String(part)] ?? String(part)).join(" · ");
-    let reason = typeof issue.message === "string" ? issue.message : "请检查输入格式。";
-    if (issue.code === "too_small" && issue.minimum === 1) reason = "请填写此项。";
-    if (issue.code === "too_big") reason = issue.origin === "number" ? `不能大于 ${issue.maximum}。` : `最多 ${issue.maximum} ${issue.origin === "string" ? "个字符" : "项"}。`;
-    if (issue.code === "invalid_format" && issue.format !== "regex") reason = "格式不正确，请检查。";
-    return `${field || "表单"}：${reason}`;
-  }) : [];
-  return [typeof message === "string" ? message : "请求失败，请检查输入。", ...details].join("\n");
-}
+import type { Guide, GuideAttachment, GuideCandidate, GuideDraftInput, ImageUpload } from "@/lib/guides/schema";
+import { AiAssistant } from "./editor/ai-assistant";
+import { AttachmentFields } from "./editor/attachment-fields";
+import { blankDraft, contentOf, mergeSavedSnapshot, resizeGuideDays } from "./editor/draft";
+import { EditorPreview } from "./editor/editor-preview";
+import { ItineraryFields } from "./editor/itinerary-fields";
+import { isRecord, requestJson } from "./editor/request";
+import { SectionFields } from "./editor/section-fields";
+import { SourceFields } from "./editor/source-fields";
 
 const subscribeToClient = () => () => {};
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-export function localDateTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-export function utcDateTime(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
-}
-
-export async function requestJson<T>(
-  url: string,
-  options: RequestInit,
-  isSuccess: (value: unknown) => value is T,
-  timeoutMs = 15_000,
-): Promise<ClientRequestResult<T>> {
-  try {
-    const response = await fetch(url, {
-      cache: "no-store",
-      ...options,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const data: unknown = response.status === 204
-      ? null
-      : await response.json().catch(() => undefined);
-    if (response.ok && isSuccess(data)) return { kind: "ok", data };
-    return { kind: "error", status: response.status, message: errorMessage(data) ?? LOST_RESPONSE };
-  } catch {
-    return { kind: "error", status: 0, message: LOST_RESPONSE };
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object";
-}
 
 function isGuideResponse(value: unknown): value is { guide: Guide } {
   return isRecord(value) && isRecord(value.guide) && typeof value.guide.id === "string";
 }
 
-type AiResponse = { result: { kind: "clarification"; questions: string[] } | { kind: "candidate"; data: GuideCandidate | GuideAnswer } };
-
-function isAiResponse(value: unknown): value is AiResponse {
-  if (!isRecord(value) || !isRecord(value.result)) return false;
-  if (value.result.kind === "clarification") return Array.isArray(value.result.questions);
-  return value.result.kind === "candidate" && isRecord(value.result.data);
-}
-
-function AiSources({ sources }: { sources: SourceRef[] }) {
-  if (!sources.length) return null;
-  return (
-    <ul>
-      {sources.map((source) => (
-        <li key={`${source.url}-${source.accessedAt}`}>
-          <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
-          {" · "}<time dateTime={source.accessedAt}>{new Date(source.accessedAt).toLocaleString("zh-CN")}</time>
-          {source.citedText && <p>{source.citedText}</p>}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function aiContentOf(guide: GuideDraftInput): GuideCandidate {
-  return {
-    title: guide.title,
-    destination: guide.destination,
-    excerpt: guide.excerpt,
-    days: guide.days,
-    itinerary: guide.itinerary,
-    sections: guide.sections,
-    sources: guide.sources,
-  };
-}
-
 export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
   const router = useRouter();
   const [saved, setSaved] = useState(initialGuide);
-  const [draft, setDraft] = useState<GuideDraftInput>(initialGuide ? contentOf(initialGuide) : blank);
+  const [draft, setDraft] = useState<GuideDraftInput>(initialGuide ? contentOf(initialGuide) : blankDraft);
   const [daysInput, setDaysInput] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const messageRef = useRef<HTMLParagraphElement>(null);
@@ -190,7 +31,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
   const [busy, setBusy] = useState(false);
   const [freezeEditor, setFreezeEditor] = useState(false);
   const isSubmittingRef = useRef(false);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved ? contentOf(saved) : blank)
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved ? contentOf(saved) : blankDraft)
     || (daysInput !== null && Number(daysInput) !== draft.days);
 
   useEffect(() => {
@@ -207,30 +48,12 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     if (message?.kind === "error") messageRef.current?.focus();
   }, [message]);
 
-  const [candidate, setCandidate] = useState<GuideCandidate>();
-  const [answer, setAnswer] = useState<GuideAnswer>();
-  const [questions, setQuestions] = useState<string[]>([]);
-  const [travelTime, setTravelTime] = useState("");
-  const [budget, setBudget] = useState("");
-  const [travelers, setTravelers] = useState("");
-  const [preferences, setPreferences] = useState("");
-  const [instruction, setInstruction] = useState("");
-  const [question, setQuestion] = useState("");
-
   function field<K extends keyof GuideDraftInput>(key: K, value: GuideDraftInput[K]) {
     setDraft((current) => ({ ...current, [key]: value }));
   }
 
   function setDays(days: number) {
     setDraft(resizeGuideDays(draft, days));
-  }
-
-  function setDay(dayIndex: number, key: "title", value: string) {
-    field("itinerary", draft.itinerary.map((day, index) => index === dayIndex ? { ...day, [key]: value } : day));
-  }
-
-  function setItem(dayIndex: number, itemIndex: number, key: "time" | "place" | "description" | "tips", value: string) {
-    field("itinerary", draft.itinerary.map((day, index) => index === dayIndex ? { ...day, items: day.items.map((item, inner) => inner === itemIndex ? { ...item, [key]: value } : item) } : day));
   }
 
   function beginOperation() {
@@ -245,6 +68,15 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     isSubmittingRef.current = false;
     setBusy(false);
     setFreezeEditor(false);
+  }
+
+  async function operate(task: () => Promise<void>) {
+    if (!beginOperation()) return;
+    try {
+      await task();
+    } finally {
+      finishOperation();
+    }
   }
 
   // Optimistic revision checks make a retried save or transition safe: a stale write returns 409.
@@ -328,20 +160,19 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     isSuccess: (value: unknown) => value is T;
     onSuccess: (data: T) => void;
   }) {
-    if (!options.file || !beginOperation()) return;
-    try {
+    const file = options.file;
+    if (!file) return;
+    await operate(async () => {
       const form = new FormData();
-      form.append("file", options.file);
-      options.appendFields?.(form, options.file);
+      form.append("file", file);
+      options.appendFields?.(form, file);
       const result = await requestJson(options.endpoint, { method: "POST", body: form }, options.isSuccess, 60_000);
       if (result.kind === "error") {
         setMessage({ kind: "error", text: result.message });
         return;
       }
       options.onSuccess(result.data);
-    } finally {
-      finishOperation();
-    }
+    });
   }
 
   async function uploadCover(file: File | undefined) {
@@ -378,42 +209,11 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     });
   }
 
-  async function runAi(action: "generate" | "revise" | "answer", body: unknown) {
-    if (!beginOperation()) return;
-    setQuestions([]);
-    try {
-      const result = await requestJson(`/api/ai/${action}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      }, isAiResponse, 60_000);
-      if (result.kind === "error") {
-        setMessage({ kind: "error", text: result.message });
-        return;
-      }
-      if (result.data.result.kind === "clarification") {
-        setQuestions(result.data.result.questions);
-        setCandidate(undefined);
-        setAnswer(undefined);
-        return;
-      }
-      if (action === "answer") {
-        setAnswer(result.data.result.data as GuideAnswer);
-        setCandidate(undefined);
-      } else {
-        setCandidate(result.data.result.data as GuideCandidate);
-        setAnswer(undefined);
-      }
-    } finally {
-      finishOperation();
-    }
-  }
-
-  function adoptCandidate() {
-    if (!candidate || isSubmittingRef.current) return;
+  function adoptCandidate(candidate: GuideCandidate) {
+    if (isSubmittingRef.current) return false;
     setDraft((current) => ({ ...current, ...candidate, slug: current.slug, coverImage: current.coverImage }));
-    setCandidate(undefined);
     setMessage({ kind: "success", text: "候选内容已复制到编辑器，尚未保存。" });
+    return true;
   }
 
   async function remove() {
@@ -476,71 +276,13 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
             </div>
           </section>
 
-          <details className="ai-assistant">
-            <summary>AI 旅行助手<span>生成草稿、调整行程与问答</span></summary>
-            <p className="hint">AI 只生成候选内容，不会自动保存或发布。</p>
-            <div className="form-grid">
-              <label>出行日期或季节<input value={travelTime} onChange={(event) => setTravelTime(event.target.value)} /></label>
-              <label>预算<input value={budget} onChange={(event) => setBudget(event.target.value)} /></label>
-              <label>同行人群<input value={travelers} onChange={(event) => setTravelers(event.target.value)} /></label>
-              <label>偏好（逗号分隔）<input value={preferences} onChange={(event) => setPreferences(event.target.value)} /></label>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  runAi("generate", {
-                    destination: draft.destination || undefined,
-                    days: draft.days,
-                    travelDateOrSeason: travelTime || undefined,
-                    budget: budget || undefined,
-                    travelers: travelers || undefined,
-                    preferences: preferences.split(/[,，]/).map((value) => value.trim()).filter(Boolean),
-                  })
-                }
-              >
-                生成候选攻略
-              </button>
-              <label className="wide">调整要求<textarea value={instruction} onChange={(event) => setInstruction(event.target.value)} /></label>
-              <button
-                type="button"
-                disabled={busy || !instruction.trim()}
-                onClick={() => runAi("revise", { existingGuide: aiContentOf(draft), instruction })}
-              >
-                生成调整候选
-              </button>
-              <label className="wide">攻略问答<input value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
-              <button
-                type="button"
-                disabled={busy || !question.trim()}
-                onClick={() => runAi("answer", { existingGuide: aiContentOf(draft), question })}
-              >
-                询问 AI
-              </button>
-            </div>
-            {questions.length > 0 && (
-              <div role="status">
-                <strong>还需要：</strong>
-                <ul>{questions.map((item) => <li key={item}>{item}</li>)}</ul>
-              </div>
-            )}
-            {candidate && (
-              <div className="panel">
-                <h3>AI 候选：{candidate.title}</h3>
-                <p>{candidate.destination} · {candidate.days} 天</p>
-                <p>{candidate.excerpt}</p>
-                <p>{candidate.sources.length ? `含 ${candidate.sources.length} 个联网来源` : "未取得联网来源，请人工复核"}</p>
-                <AiSources sources={candidate.sources} />
-                <button type="button" disabled={busy} onClick={adoptCandidate}>采纳到编辑器（不保存）</button>
-              </div>
-            )}
-            {answer && (
-              <div className="panel">
-                <h3>AI 回答</h3>
-                <p className="preline">{answer.answer}</p>
-                <AiSources sources={answer.sources} />
-              </div>
-            )}
-          </details>
+          <AiAssistant
+            draft={draft}
+            busy={busy}
+            operate={operate}
+            onError={(text) => setMessage({ kind: "error", text })}
+            onAdopt={adoptCandidate}
+          />
 
           <section>
             <h2>封面图片</h2>
@@ -574,329 +316,15 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
             </div>
           </section>
 
-          <section>
-            <h2>逐日行程</h2>
-            {draft.itinerary.map((day, dayIndex) => (
-              <fieldset key={day.day}>
-                <legend>第 {day.day} 天</legend>
-                <label>
-                  当日标题
-                  <input value={day.title} onChange={(event) => setDay(dayIndex, "title", event.target.value)} />
-                </label>
-                {day.items.map((item, itemIndex) => (
-                  <div className="item-grid" key={itemIndex}>
-                    <label>
-                      时间
-                      <input value={item.time ?? ""} onChange={(event) => setItem(dayIndex, itemIndex, "time", event.target.value)} />
-                    </label>
-                    <label>
-                      地点
-                      <input value={item.place} onChange={(event) => setItem(dayIndex, itemIndex, "place", event.target.value)} />
-                    </label>
-                    <label className="wide">
-                      说明
-                      <textarea value={item.description} onChange={(event) => setItem(dayIndex, itemIndex, "description", event.target.value)} />
-                    </label>
-                    <label className="wide">
-                      提示
-                      <input value={item.tips ?? ""} onChange={(event) => setItem(dayIndex, itemIndex, "tips", event.target.value)} />
-                    </label>
-                    {day.items.length > 1 && (
-                      <button
-                        className="text-button"
-                        type="button"
-                        onClick={() =>
-                          field(
-                            "itinerary",
-                            draft.itinerary.map((entry, index) =>
-                              index === dayIndex
-                                ? { ...entry, items: entry.items.filter((_, inner) => inner !== itemIndex) }
-                                : entry
-                            )
-                          )
-                        }
-                      >
-                        移除此项
-                      </button>
-                    )}
-                  </div>
-                ))}
-                <button
-                  className="secondary"
-                  type="button"
-                  onClick={() =>
-                    field(
-                      "itinerary",
-                      draft.itinerary.map((entry, index) =>
-                        index === dayIndex ? { ...entry, items: [...entry.items, { place: "", description: "" }] } : entry
-                      )
-                    )
-                  }
-                >
-                  添加地点
-                </button>
-              </fieldset>
-            ))}
-          </section>
-
-          <section>
-            <h2>实用章节</h2>
-            {draft.sections.map((section, index) => (
-              <fieldset key={index}>
-                <div className="form-grid">
-                  <label>
-                    类型
-                    <select
-                      value={section.kind}
-                      onChange={(event) =>
-                        field(
-                          "sections",
-                          draft.sections.map((entry, inner) =>
-                            inner === index ? { ...entry, kind: event.target.value as typeof entry.kind } : entry
-                          )
-                        )
-                      }
-                    >
-                      <option value="transport">交通</option>
-                      <option value="stay">住宿</option>
-                      <option value="food">餐饮</option>
-                      <option value="budget">预算</option>
-                      <option value="safety">安全</option>
-                      <option value="other">其他</option>
-                    </select>
-                  </label>
-                  <label>
-                    标题
-                    <input
-                      value={section.title}
-                      onChange={(event) =>
-                        field(
-                          "sections",
-                          draft.sections.map((entry, inner) =>
-                            inner === index ? { ...entry, title: event.target.value } : entry
-                          )
-                        )
-                      }
-                    />
-                  </label>
-                  <label className="wide">
-                    正文
-                    <textarea
-                      value={section.body}
-                      onChange={(event) =>
-                        field(
-                          "sections",
-                          draft.sections.map((entry, inner) =>
-                            inner === index ? { ...entry, body: event.target.value } : entry
-                          )
-                        )
-                      }
-                    />
-                  </label>
-                </div>
-                <button
-                  className="text-button"
-                  type="button"
-                  onClick={() => field("sections", draft.sections.filter((_, inner) => inner !== index))}
-                >
-                  移除章节
-                </button>
-              </fieldset>
-            ))}
-            <button
-              className="secondary"
-              type="button"
-              onClick={() => field("sections", [...draft.sections, { kind: "other", title: "", body: "" }])}
-            >
-              添加章节
-            </button>
-          </section>
-
-          <section>
-            <h2>来源</h2>
-            {draft.sources.map((source, index) => (
-              <fieldset key={index}>
-                <div className="form-grid">
-                  <label>
-                    标题
-                    <input
-                      value={source.title}
-                      onChange={(event) =>
-                        field(
-                          "sources",
-                          draft.sources.map((entry, inner) =>
-                            inner === index ? { ...entry, title: event.target.value } : entry
-                          )
-                        )
-                      }
-                    />
-                  </label>
-                  <label>
-                    URL
-                    <input
-                      type="url"
-                      value={source.url}
-                      onChange={(event) =>
-                        field(
-                          "sources",
-                          draft.sources.map((entry, inner) =>
-                            inner === index ? { ...entry, url: event.target.value } : entry
-                          )
-                        )
-                      }
-                    />
-                  </label>
-                  <label>
-                    访问时间
-                    <input
-                      type="datetime-local"
-                      disabled={!isClient}
-                      value={isClient ? localDateTime(source.accessedAt) : ""}
-                      onChange={(event) =>
-                        field(
-                          "sources",
-                          draft.sources.map((entry, inner) =>
-                            inner === index
-                              ? { ...entry, accessedAt: utcDateTime(event.target.value) }
-                              : entry
-                          )
-                        )
-                      }
-                    />
-                  </label>
-                  <label className="wide">
-                    引用内容
-                    <textarea
-                      value={source.citedText ?? ""}
-                      onChange={(event) =>
-                        field(
-                          "sources",
-                          draft.sources.map((entry, inner) =>
-                            inner === index ? { ...entry, citedText: event.target.value } : entry
-                          )
-                        )
-                      }
-                    />
-                  </label>
-                </div>
-                <button
-                  className="text-button"
-                  type="button"
-                  onClick={() => field("sources", draft.sources.filter((_, inner) => inner !== index))}
-                >
-                  移除来源
-                </button>
-              </fieldset>
-            ))}
-            <button
-              className="secondary"
-              type="button"
-              onClick={() =>
-                field("sources", [
-                  ...draft.sources,
-                  { title: "", url: "", accessedAt: new Date().toISOString() },
-                ])
-              }
-            >
-              添加来源
-            </button>
-          </section>
-
-          <section className="form-section">
-            <div className="section-header">
-              <h2>路线轨迹与资料附件 (GPX / PDF)</h2>
-              <p>可上传 GPX/KML 路线航迹或 PDF 导览文档供用户在攻略详情页下载。</p>
-            </div>
-            {draft.attachments && draft.attachments.length > 0 && (
-              <ul className="attachments-list">
-                {draft.attachments.map((att, index) => (
-                  <li className="attachment-card" key={att.id || index}>
-                    <div className="attachment-info">
-                      <div className="attachment-header">
-                        <span className={`attachment-badge badge-${att.type}`}>
-                          {att.type.toUpperCase()}
-                        </span>
-                        <span className="attachment-size">{formatFileSize(att.size)}</span>
-                      </div>
-                      <label className="attachment-field">
-                        附件名称
-                        <input
-                          type="text"
-                          value={att.name}
-                          maxLength={200}
-                          required
-                          disabled={busy}
-                          onChange={(e) =>
-                            field(
-                              "attachments",
-                              (draft.attachments ?? []).map((entry, inner) =>
-                                inner === index ? { ...entry, name: e.target.value } : entry
-                              )
-                            )
-                          }
-                          onBlur={(e) => {
-                            if (!e.target.value.trim()) {
-                              const fallback = att.objectKey.split("/").pop() || `attachment.${att.type}`;
-                              field(
-                                "attachments",
-                                (draft.attachments ?? []).map((entry, inner) =>
-                                  inner === index ? { ...entry, name: fallback } : entry
-                                )
-                              );
-                            }
-                          }}
-                          placeholder="例如：秦岭分水岭一日亲子线.gpx"
-                        />
-                      </label>
-                      <label className="attachment-field">
-                        路线与资料说明（选填）
-                        <input
-                          type="text"
-                          value={att.description ?? ""}
-                          maxLength={1000}
-                          disabled={busy}
-                          onChange={(e) =>
-                            field(
-                              "attachments",
-                              (draft.attachments ?? []).map((entry, inner) =>
-                                inner === index
-                                  ? { ...entry, description: e.target.value ? e.target.value : undefined }
-                                  : entry
-                              )
-                            )
-                          }
-                          placeholder="例如：适合5岁以上儿童，顺时针行进，拔高350米，需备登山杖"
-                        />
-                      </label>
-                    </div>
-                    <button
-                      className="text-button attachment-remove"
-                      type="button"
-                      disabled={busy}
-                      onClick={() => field("attachments", draft.attachments?.filter((_, i) => i !== index) ?? [])}
-                    >
-                      移除附件
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <label>
-              上传新附件（GPX / KML / PDF，单文件不超过 20 MiB）
-              <input
-                type="file"
-                accept=".gpx,.kml,.pdf,application/pdf,application/gpx+xml"
-                disabled={busy}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    uploadAttachmentFile(file);
-                    e.target.value = "";
-                  }
-                }}
-              />
-            </label>
-          </section>
+          <ItineraryFields itinerary={draft.itinerary} onChange={(value) => field("itinerary", value)} />
+          <SectionFields sections={draft.sections} onChange={(value) => field("sections", value)} />
+          <SourceFields sources={draft.sources} onChange={(value) => field("sources", value)} isClient={isClient} />
+          <AttachmentFields
+            attachments={draft.attachments ?? []}
+            busy={busy}
+            onChange={(value) => field("attachments", value)}
+            onUpload={(file) => void uploadAttachmentFile(file)}
+          />
 
           <button type="submit" disabled={busy}>
             {saved?.status === "published" ? "保存并更新公开内容" : "保存攻略"}
@@ -904,40 +332,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
           </fieldset>
         </form>
 
-        <aside className="panel preview" aria-labelledby="preview-title">
-          <h2 id="preview-title">{draft.title || "未命名攻略"}</h2>
-          <p className="preview-meta">{draft.destination || "目的地"} · {draft.days} 天</p>
-          {draft.coverImage?.publicUrl && (
-            <img src={draft.coverImage.publicUrl} alt={draft.coverImage.alt || "封面预览（尚未填写替代文本）"} />
-          )}
-          <p>{draft.excerpt || "攻略简介会显示在这里。"}</p>
-          {draft.itinerary.map((day) => (
-            <div key={day.day}>
-              <h3>第 {day.day} 天 · {day.title || "未填写"}</h3>
-              <ul>
-                {day.items.map((item, index) => (
-                  <li key={index}>
-                    {item.time && `${item.time} · `}
-                    {item.place || "未填写地点"}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-          {draft.attachments && draft.attachments.length > 0 && (
-            <div>
-              <h3>路线与资料附件 ({draft.attachments.length})</h3>
-              <ul>
-                {draft.attachments.map((att, index) => (
-                  <li key={att.id || index}>
-                    [{att.type.toUpperCase()}] {att.name || "未命名附件"}
-                    {att.description ? ` · ${att.description}` : ""}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </aside>
+        <EditorPreview draft={draft} />
       </div>
     </>
   );

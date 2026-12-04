@@ -2,7 +2,13 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "@/lib/http";
 
-const mocks = vi.hoisted(() => ({ listPublishedGuides: vi.fn(), listPublishedDestinations: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  PUBLISHED_GUIDES_TAG: "published-guides",
+  listPublishedGuides: vi.fn(),
+  listPublishedDestinations: vi.fn(),
+  listPublishedSitemapEntries: vi.fn(),
+  getPublishedGuideBySlug: vi.fn(),
+}));
 vi.mock("@/lib/guides/service", () => mocks);
 import Home from "@/app/page";
 

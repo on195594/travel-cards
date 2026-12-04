@@ -1,12 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Guide, GuideDraftInput } from "@/lib/guides/schema";
-import {
-  mergeSavedSnapshot,
-  resizeGuideDays,
-  requestJson,
-  localDateTime,
-  utcDateTime,
-} from "@/components/guide-editor";
+import { localDateTime, mergeSavedSnapshot, resizeGuideDays, utcDateTime } from "@/components/editor/draft";
+import { requestJson } from "@/components/editor/request";
 import { guideDraftInputSchema } from "@/lib/guides/schema";
 
 afterEach(() => vi.unstubAllGlobals());

@@ -6,6 +6,7 @@ export default defineConfig({
   test: {
     environment: "node",
     exclude: [...configDefaults.exclude, "tmp/**"],
+    setupFiles: ["tests/setup.ts"],
     fileParallelism: false,
     sequence: { concurrent: false },
     env: {
@@ -13,7 +14,6 @@ export default defineConfig({
       AUTH_URL: "http://localhost:3000",
       ADMIN_EMAIL: "admin@example.test",
       ADMIN_PASSWORD_HASH: "scrypt$00$00",
-
     },
   },
 });

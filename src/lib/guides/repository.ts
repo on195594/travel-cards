@@ -184,10 +184,16 @@ export async function findPublishedGuideSummaries(q: string | undefined, limit: 
 
 export async function findPublishedDestinations(): Promise<string[]> {
   await ready();
-  // Match the existing homepage's latest 100 guides without transferring their summaries.
   const records = await GuideModel.find({ status: "published" })
-    .select("destination -_id").sort({ publishedAt: -1 }).limit(100).lean();
+    .select("destination -_id").sort({ publishedAt: -1 }).lean();
   return [...new Set(records.map((record) => (record.destination ?? "").trim()).filter(Boolean))];
+}
+
+export async function findPublishedSitemapEntries(): Promise<Array<{ slug: string; updatedAt: string }>> {
+  await ready();
+  const records = await GuideModel.find({ status: "published" })
+    .select("slug updatedAt -_id").sort({ publishedAt: -1 }).lean<Array<{ slug: string; updatedAt: Date }>>();
+  return records.map((record) => ({ slug: record.slug, updatedAt: record.updatedAt.toISOString() }));
 }
 
 export async function findAdminGuideSummaries(q: string | undefined, limit: number): Promise<GuideSummary[]> {

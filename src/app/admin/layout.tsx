@@ -1,3 +1,4 @@
+import "./admin.css";
 import { SiteHeader } from "@/components/site-header";
 
 export default function AdminLayout({ children }: Readonly<{ children: React.ReactNode }>) {

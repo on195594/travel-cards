@@ -122,14 +122,7 @@ const mcpHandler = createMcpHandler(
           throw abortDispatch;
         }
         if (validArgsShape) {
-          let retryAfter: number;
-          try {
-            retryAfter = await consumeMcpToolCall(state.actor.actorLabel);
-          } catch (error) {
-            console.error("MCP rate limit failed", error instanceof Error ? error.name : "UnknownError");
-            state.override = jsonRpcError(reqId, -32603, "Internal error", 500, state.cors);
-            throw abortDispatch;
-          }
+          const retryAfter = consumeMcpToolCall(state.actor.actorLabel);
           if (retryAfter > 0) {
             state.override = jsonRpcError(reqId, 429, "Tool call rate limit exceeded", 429, state.cors, {
               "Retry-After": String(retryAfter),

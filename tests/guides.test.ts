@@ -1,8 +1,11 @@
 import mongoose from "mongoose";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { revalidateTag } from "next/cache";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { getCachedPublishedGuide, getCachedSitemapEntries } from "@/lib/guides/public-cache";
 import { guideDraftInputSchema } from "@/lib/guides/schema";
 import {
   createGuide,
+  deleteGuide,
   getGuideById,
   getPublishedGuideBySlug,
   listPublishedGuides,
@@ -93,6 +96,20 @@ describe("Guide aggregate", () => {
     expect(unpublished).toMatchObject({ status: "draft", revision: 3, publishedAt: undefined });
     await expect(updateGuide(draft.id, { expectedRevision: unpublished.revision, slug: "changed-after-unpublish" })).rejects.toMatchObject({ code: "PUBLISHED_SLUG_IMMUTABLE" });
     await expect(getPublishedGuideBySlug(draft.slug!)).resolves.toBeNull();
+  });
+
+  it("expires the public cache on every successful write and resolves only published slugs", async () => {
+    vi.mocked(revalidateTag).mockClear();
+    const draft = await createGuide(threeDayGuide("cache-invalidation"));
+    const published = await publishGuide(draft.id, { expectedRevision: draft.revision });
+    await expect(publishGuide(draft.id, { expectedRevision: draft.revision })).rejects.toMatchObject({ status: 409 });
+    expect(await getCachedSitemapEntries()).toEqual([{ slug: "cache-invalidation", updatedAt: published.updatedAt }]);
+    await expect(getCachedPublishedGuide("cache-invalidation")).resolves.toMatchObject({ id: draft.id });
+    await expect(getCachedPublishedGuide("unknown-slug")).resolves.toBeNull();
+    const updated = await updateGuide(draft.id, { expectedRevision: published.revision, title: "杭州三日游（新版）" });
+    const unpublished = await unpublishGuide(draft.id, { expectedRevision: updated.revision });
+    await deleteGuide(draft.id, { expectedRevision: unpublished.revision });
+    expect(vi.mocked(revalidateTag).mock.calls).toEqual(Array(5).fill(["published-guides", { expire: 0 }]));
   });
 
   it("keeps every published edit publishable", async () => {

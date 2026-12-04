@@ -8,20 +8,16 @@ import { MarkdownContent } from "@/components/markdown-content";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { getSiteOrigin } from "@/lib/env";
+import { formatFileSize } from "@/lib/format";
 import { imageSrcSet } from "@/lib/storage/image-srcset";
-import { getPublishedGuideBySlug } from "@/lib/guides/service";
+import { getCachedPublishedGuide } from "@/lib/guides/public-cache";
 import { getDayDisplayTitle, getSectionId, sectionKindLabels } from "@/lib/guides/navigation";
+import "./guide.css";
 
 export const dynamic = "force-dynamic";
 
 type Props = { params: Promise<{ slug: string }> };
-const getGuide = cache(getPublishedGuideBySlug);
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+const getGuide = cache(getCachedPublishedGuide);
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const guide = await getGuide((await params).slug);
@@ -284,7 +280,7 @@ export default async function GuidePage({ params }: Props) {
   );
 }
 
-type GuideSource = NonNullable<Awaited<ReturnType<typeof getPublishedGuideBySlug>>>["sources"][number];
+type GuideSource = NonNullable<Awaited<ReturnType<typeof getCachedPublishedGuide>>>["sources"][number];
 
 function SourceItem({ source }: { source: GuideSource }) {
   return (

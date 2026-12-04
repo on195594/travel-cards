@@ -135,7 +135,6 @@ afterEach(async () => {
   for (const collection of ["mcp_oauth_clients", "mcp_oauth_registration_windows", "mcp_access_grants"]) {
     await mongoose.connection.collection(collection).deleteMany({});
   }
-  await mongoose.connection.collection<{ _id: string }>("mcp_tool_rate_limits").deleteMany({ _id: /^mcp-grant:/ });
   await mongoose.connection.collection("guides").deleteMany({ slug: /^mcp-tool-/ });
 });
 
