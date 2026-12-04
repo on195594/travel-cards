@@ -55,7 +55,7 @@
 **`/mcp` 协议**
 
 - 使用官方 `@modelcontextprotocol/server`，支持 `2026-07-28` 协议；2025 版客户端（Gemini 网页／App 目前仍用旧握手）由 SDK 无状态回退服务，鉴权、scope 检查和限流与新协议相同。关闭订阅与 `listChanged`；新协议响应不用 SSE。
-- 应用层负责：开关、CORS 与 Origin、OAuth 挑战（401 无效令牌，403 权限不足附 step-up scope）、2 MiB 有界读取、进入工具前的 scope 检查、每令牌 120 次/分钟的进程内限流（429 + `Retry-After`；单容器部署，重启清零）和 `no-store`。
+- 应用层负责：开关、CORS 与 Origin、OAuth 挑战（401 无效令牌，403 权限不足附 step-up scope）、2 MiB 有界读取、拒绝 JSON-RPC 批量请求、进入工具前的 scope 检查、每令牌 120 次/分钟的进程内限流（429 + `Retry-After`；单容器部署，重启清零）和 `no-store`。
 - 写工具标 `readOnlyHint: false`、`destructiveHint: true`，上传工具标 `openWorldHint: true`。
 - 业务错误（409、404 等）原样返回，不自动重试。`list_guides` 支持 `q`、`limit`（1–100，默认 100）并返回 `hasMore`；写工具可选 `responseMode: "summary"`。
 

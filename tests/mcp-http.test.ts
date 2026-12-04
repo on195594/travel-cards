@@ -318,6 +318,12 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     expect(write.headers.get("www-authenticate")).toContain('scope="guide.read guide.create"');
 
     const g = await grant();
+    const batchCall = { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "create_guide", arguments: draft } };
+    const batch = legacy(g.accessToken, "tools/call");
+    const batched = await POST(new Request(batch, { body: JSON.stringify([batchCall, { ...batchCall, id: 6 }]) }));
+    expect(batched.status).toBe(400);
+    expect((await batched.json()).error.code).toBe(-32600);
+
     for (const requested of ["2025-11-25", "2099-01-01"]) {
       const params = { _meta: { ...meta, "io.modelcontextprotocol/protocolVersion": requested } };
       const res = await POST(request(g.accessToken, rpc("server/discover", params), { "MCP-Protocol-Version": requested }));

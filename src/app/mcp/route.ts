@@ -182,6 +182,11 @@ export async function POST(request: Request) {
     return jsonRpcError(null, -32603, "Internal error", 500, cors);
   }
 
+  // The scope and rate-limit checks inspect a single message; 2025 batches would slip past them.
+  if (Array.isArray(parsedBody)) {
+    return jsonRpcError(null, -32600, "Batch requests are not supported", 400, cors);
+  }
+
   const state: McpRequestState = { actor, parsedBody, cors };
   requestStates.set(request, state);
   try {
