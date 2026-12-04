@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { GuideSummary } from "@/lib/guides/schema";
 import { guideSummarySchema } from "@/lib/guides/schema";
 import Link from "next/link";
-import { AtlasGridArt } from "@/components/atlas-grid-art";
 import { GuideCard } from "@/components/guide-card";
 import { SiteHeader } from "@/components/site-header";
 
@@ -116,7 +115,6 @@ export function GuideSearch({ initialGuides, initialQuery = "", initialSearchFai
 
       <main id="main-content" className="home-main" tabIndex={-1}>
         <section className="home-masthead" id="guides" aria-labelledby="home-hero-title">
-          <AtlasGridArt className="atlas-art atlas-art-light" />
           <div className="container masthead-inner">
             <div className="masthead-top">
               <div>

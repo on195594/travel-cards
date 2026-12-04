@@ -29,7 +29,7 @@ Travel Cards 是人和 AI 一起维护的中文旅行攻略工作台，把对话
 
 ## Brand Commitments
 
-沿用 Travel Cards／旅行卡片的名称，界面和内容都用中文。视觉系统采用“晴空图志（Alpine Cobalt Atlas）”，详见 [docs/frontend.md](./docs/frontend.md)。没有宣传口号。
+沿用 Travel Cards／旅行卡片的名称，界面和内容都用中文。视觉系统采用“暖岩图志（Terracotta Atlas）”，详见 [docs/frontend.md](./docs/frontend.md)。没有宣传口号。
 
 ## References
 
