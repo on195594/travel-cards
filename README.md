@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 生产：<https://travel.keyi.win>，运行 `59d5d57`（MCP 工具返回完整 JSON 文本，支持 URL 封面单步发布、按 slug 覆盖及结构化会话错误），OAuth 启用。回退：`npm run deploy -- cdd24f1 --skip-tests`，本机保留旧镜像 `travel-cards:git-<提交>`。
+- 生产：<https://travel.keyi.win>，运行 `5e3e673`（MCP 支持 Base64 封面直传、按 id 或 slug 局部更新及可定位的结构化错误），OAuth 启用。回退：`npm run deploy -- 59d5d57 --skip-tests`，本机保留旧镜像 `travel-cards:git-<提交>`。
 - 已实现：攻略 CRUD、发布与撤回，R2 封面和附件，应用内 Gemini 候选助手，`/mcp` 七个工具，以及 OAuth 管理员同意与撤销。
 - 待做：在 Gemini 网页／手机端复验 `/mcp`（Gemini 仍用 2025 版握手，由无状态回退服务）。
 
