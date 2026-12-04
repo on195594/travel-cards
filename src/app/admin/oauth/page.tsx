@@ -11,8 +11,8 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "外部应用授权", robots: { index: false, follow: false }, referrer: "same-origin" };
 export default async function OAuthClientsPage({ searchParams }: { searchParams: Promise<{ revoked?: string }> }) {
   if (process.env.MCP_OAUTH_ENABLED !== "true") notFound();
-  const actor = assertAdminOrToken(await requireAdminPage(), null);
-  const clients = await listMcpClientAuthorizations(actor);
+  assertAdminOrToken(await requireAdminPage(), null);
+  const clients = await listMcpClientAuthorizations();
   const revoked = (await searchParams).revoked === "1";
   return (
     <main id="main-content" className="container admin">

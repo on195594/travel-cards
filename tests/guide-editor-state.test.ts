@@ -122,37 +122,21 @@ describe("guide editor requests", () => {
     expect(response.message).toContain("地点安排 · 第 1 项 · 说明：请填写此项。");
   });
 
-  it("distinguishes server errors, valid responses, and unknown outcomes", async () => {
+  it("returns server errors, valid responses, and lost responses as errors", async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(new Response(
-        JSON.stringify({ error: { message: "具体错误" } }),
-        { status: 400, headers: { "content-type": "application/json" } }
-      ))
+      .mockResolvedValueOnce(Response.json({ error: { message: "具体错误" } }, { status: 400 }))
       .mockResolvedValueOnce(Response.json({ value: "ok" }))
+      .mockResolvedValueOnce(new Response(null, { status: 502 }))
       .mockRejectedValueOnce(new Error("network failed"));
     vi.stubGlobal("fetch", fetchMock);
     const isValue = (value: unknown): value is { value: string } =>
       Boolean(value) && typeof value === "object" && typeof (value as { value?: unknown }).value === "string";
 
-    await expect(requestJson("/error", {}, isValue)).resolves.toEqual({
-      kind: "error",
-      status: 400,
-      message: "具体错误",
-    });
-    await expect(requestJson("/ok", {}, isValue)).resolves.toEqual({
-      kind: "ok",
-      data: { value: "ok" },
-    });
-    await expect(requestJson("/unknown", {}, isValue)).resolves.toEqual({ kind: "unknown" });
+    await expect(requestJson("/error", {}, isValue)).resolves.toEqual({ kind: "error", status: 400, message: "具体错误" });
+    await expect(requestJson("/ok", {}, isValue)).resolves.toEqual({ kind: "ok", data: { value: "ok" } });
+    await expect(requestJson("/gateway", {}, isValue)).resolves.toMatchObject({ kind: "error", status: 502, message: expect.stringContaining("刷新页面核对") });
+    await expect(requestJson("/network", {}, isValue)).resolves.toMatchObject({ kind: "error", status: 0, message: expect.stringContaining("刷新页面核对") });
     expect(fetchMock).toHaveBeenNthCalledWith(1, "/error", expect.objectContaining({ cache: "no-store" }));
-  });
-
-  it.each([502, 504])("treats a %i mutation response as indeterminate", async (status) => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status })));
-    const isValue = (value: unknown): value is { value: string } => Boolean(value);
-
-    await expect(requestJson("/write", { method: "POST" }, isValue, 15_000, true))
-      .resolves.toEqual({ kind: "unknown" });
   });
 });
 

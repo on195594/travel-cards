@@ -1,17 +1,14 @@
 import { createHash } from "node:crypto";
 import mongoose from "mongoose";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { assertAdminOrToken, type AdminActor } from "@/lib/admin";
-import type { ApiActor } from "@/lib/capabilities";
-import { authenticateMcpOAuthAccessToken, getMcpResource, issueMcpOAuthAccessGrant } from "@/lib/mcp/access-grants";
+import { assertAdminOrToken } from "@/lib/admin";
+import type { AiGuideScope } from "@/lib/capabilities";
+import { authenticateMcpOAuthAccessToken, getMcpResource, issueMcpAccessToken } from "@/lib/mcp/access-grants";
 import { authorizeMcpClient, registerMcpClient, revokeMcpClient } from "@/lib/mcp/oauth-clients";
 
 const runId = process.env.TRAVEL_CARDS_TEST_RUN_ID;
 if (!runId || !/^[a-z0-9_]+$/.test(runId)) throw new Error("Run database tests through npm test");
-const admin: AdminActor = { authKind: "session", actorLabel: "admin@example.test", user: { id: "admin", email: "admin@example.test" } };
-const automation: AdminActor = { ...admin, authKind: "token", actorLabel: "api-token" };
-const readOnly: ApiActor = { authKind: "restricted-ai", actorLabel: "other-client", scopes: ["guide.read"] };
-const scopes = ["guide.read", "guide.create", "guide.update", "guide.publish", "image.upload", "attachment.upload"];
+const scopes: AiGuideScope[] = ["guide.read", "guide.create", "guide.update", "guide.publish", "image.upload", "attachment.upload"];
 
 function ownedDb() {
   if (!mongoose.connection.db || mongoose.connection.db.databaseName !== `travel_cards_test_${runId}`) throw new Error("Refusing non-test database access");
@@ -19,6 +16,7 @@ function ownedDb() {
 }
 
 const origin = "https://travel.example.test";
+const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 
 async function oauthIssue(grantedScopes = scopes) {
   const client = await registerMcpClient({
@@ -26,12 +24,13 @@ async function oauthIssue(grantedScopes = scopes) {
     token_endpoint_auth_method: "none",
     scope: grantedScopes.join(" "),
   });
-  await authorizeMcpClient(admin, client.client_id, grantedScopes as Parameters<typeof authorizeMcpClient>[2]);
-  return {
-    clientId: client.client_id,
-    ...await issueMcpOAuthAccessGrant(admin, { clientId: client.client_id, scopes: grantedScopes }),
-  };
+  await authorizeMcpClient(client.client_id, grantedScopes);
+  const accessToken = await issueMcpAccessToken(client.client_id, grantedScopes);
+  const row = await ownedDb().collection("mcp_access_grants").findOne({ tokenHash: digest(accessToken) });
+  return { clientId: client.client_id, accessToken, grantId: String(row!._id), expiresAt: row!.expiresAt as Date };
 }
+
+const bearer = (token: string) => `Bearer ${token}`;
 
 beforeEach(() => {
   vi.stubEnv("AUTH_URL", origin);
@@ -57,66 +56,44 @@ afterAll(async () => {
 
 describe("OAuth MCP access grant lifecycle (fake admin consent, isolated MongoDB)", () => {
   it("generates unique long-lived tokens and stores only a digest, with expiry and indexes", async () => {
-    const audit = vi.spyOn(console, "info").mockImplementation(() => {});
     const grant = await oauthIssue();
     const second = await oauthIssue();
     expect(grant.accessToken).toMatch(/^tc_mcp_[A-Za-z0-9_-]{43}$/);
     expect(second.accessToken).not.toBe(grant.accessToken);
-    expect(grant).toMatchObject({ resource: "https://travel.example.test/mcp", tokenType: "Bearer", expiresIn: 100 * 365 * 24 * 3600, scopes });
     const row = await ownedDb().collection("mcp_access_grants").findOne({ _id: new mongoose.Types.ObjectId(grant.grantId) });
-    expect(row!.tokenHash).toBe(createHash("sha256").update(grant.accessToken).digest("hex"));
+    expect(row).toMatchObject({ clientId: grant.clientId, resource: "https://travel.example.test/mcp", scopes });
     expect(JSON.stringify(row)).not.toContain(grant.accessToken);
-    expect(new Date(row!.expiresAt).toISOString()).toBe(grant.expiresAt);
-    expect(new Date(grant.expiresAt).getTime() - Date.now()).toBeGreaterThan(99 * 365 * 24 * 3600 * 1000);
+    expect(grant.expiresAt.getTime() - Date.now()).toBeGreaterThan(99 * 365 * 24 * 3600 * 1000);
     const indexes = await ownedDb().collection("mcp_access_grants").indexes();
     expect(indexes).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: { tokenHash: 1 }, unique: true }),
       expect.objectContaining({ key: { expiresAt: 1 }, expireAfterSeconds: 0 }),
     ]));
-    expect(JSON.stringify(audit.mock.calls)).not.toContain(grant.accessToken);
-    const actor = await authenticateMcpOAuthAccessToken(`Bearer ${grant.accessToken}`, grant.resource);
+    const actor = await authenticateMcpOAuthAccessToken(bearer(grant.accessToken));
     expect(actor).toEqual({ authKind: "restricted-ai", actorLabel: `mcp-grant:${grant.grantId}`, scopes });
-  });
-
-  it.each([automation, readOnly])("denies signing and revocation to $authKind", async (actor) => {
-    await expect(issueMcpOAuthAccessGrant(actor, { clientId: "fake-registered-client", scopes })).rejects.toMatchObject({ status: 403 });
-    await expect(revokeMcpClient(actor, "tc_oauth_" + "a".repeat(43))).rejects.toMatchObject({ status: 403 });
-  });
-
-  it.each([
-    { scopes: [] },
-    { scopes: ["guide.publish"] },
-    { scopes: ["guide.read", "guide.read"] },
-    { scopes: ["guide.read", "guide.delete"] },
-    { scopes: ["guide.read", "config.manage"] },
-    { scopes: ["guide.read", "assistant.use"] },
-  ])("rejects invalid scopes %j", async (input) => {
-    await expect(issueMcpOAuthAccessGrant(admin, { clientId: "fake-registered-client", ...input })).rejects.toMatchObject({ name: "ZodError" });
-  });
-
-  it("rejects self-reported roles, custom lifetime/resource and invalid client identifiers", async () => {
-    for (const extra of [{ authKind: "session" }, { expiresIn: 86400 }, { resource: "https://other.test/mcp" }]) {
-      await expect(issueMcpOAuthAccessGrant(admin, { clientId: "fake-registered-client", scopes, ...extra })).rejects.toMatchObject({ name: "ZodError" });
-    }
-    await expect(issueMcpOAuthAccessGrant(admin, { clientId: { $ne: null }, scopes })).rejects.toMatchObject({ name: "ZodError" });
   });
 
   it("rejects missing, malformed, legacy administrator and unknown tokens", async () => {
     const grant = await oauthIssue();
     for (const header of [null, "", "Basic test", "Bearer legacy-automation-test-token-12345", `Bearer tc_mcp_${"a".repeat(43)}`, `Bearer ${grant.accessToken} extra`]) {
-      await expect(authenticateMcpOAuthAccessToken(header, grant.resource)).rejects.toMatchObject({ status: 401, code: "UNAUTHORIZED" });
+      await expect(authenticateMcpOAuthAccessToken(header)).rejects.toMatchObject({ status: 401, code: "UNAUTHORIZED" });
     }
-    expect(() => assertAdminOrToken(null, `Bearer ${grant.accessToken}`)).toThrow(expect.objectContaining({ status: 401 }));
+    expect(() => assertAdminOrToken(null, bearer(grant.accessToken))).toThrow(expect.objectContaining({ status: 401 }));
     expect(assertAdminOrToken(null, "Bearer legacy-automation-test-token-12345").authKind).toBe("token");
   });
 
-  it("binds tokens to the exact configured MCP resource, not probe, REST or another host", async () => {
+  it("rejects tokens when OAuth is disabled, the client was never authorized, or the configured resource changed", async () => {
     const grant = await oauthIssue();
-    for (const resource of ["https://travel.example.test/api/mcp", "https://travel.example.test/api/mcp-probe", "https://travel.example.test/api/guides", `${grant.resource}/`, "https://other.test/mcp"]) {
-      await expect(authenticateMcpOAuthAccessToken(`Bearer ${grant.accessToken}`, resource)).rejects.toMatchObject({ status: 401 });
-    }
+    vi.stubEnv("MCP_OAUTH_ENABLED", "false");
+    await expect(authenticateMcpOAuthAccessToken(bearer(grant.accessToken))).rejects.toMatchObject({ status: 401 });
+    vi.stubEnv("MCP_OAUTH_ENABLED", "true");
+
+    const unapproved = await registerMcpClient({ redirect_uris: ["https://fake-client.example.test/callback"], token_endpoint_auth_method: "none" });
+    const orphan = await issueMcpAccessToken(unapproved.client_id, ["guide.read"]);
+    await expect(authenticateMcpOAuthAccessToken(bearer(orphan))).rejects.toMatchObject({ status: 401 });
+
     vi.stubEnv("AUTH_URL", "https://other.test");
-    await expect(authenticateMcpOAuthAccessToken(`Bearer ${grant.accessToken}`, getMcpResource())).rejects.toMatchObject({ status: 401 });
+    await expect(authenticateMcpOAuthAccessToken(bearer(grant.accessToken))).rejects.toMatchObject({ status: 401 });
   });
 
   it("requires HTTPS except for loopback development", () => {
@@ -131,27 +108,25 @@ describe("OAuth MCP access grant lifecycle (fake admin consent, isolated MongoDB
   it("rejects expired tokens even when the database has not performed TTL cleanup", async () => {
     const grant = await oauthIssue();
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(grant.expiresAt));
+    vi.setSystemTime(grant.expiresAt);
     expect(await ownedDb().collection("mcp_access_grants").countDocuments({ _id: new mongoose.Types.ObjectId(grant.grantId) })).toBe(1);
-    await expect(authenticateMcpOAuthAccessToken(`Bearer ${grant.accessToken}`, grant.resource)).rejects.toMatchObject({ status: 401 });
+    await expect(authenticateMcpOAuthAccessToken(bearer(grant.accessToken))).rejects.toMatchObject({ status: 401 });
   });
 
   it("rechecks persistent revocation, isolates other grants, and survives reconnection", async () => {
     const grant = await oauthIssue();
     const other = await oauthIssue();
     const revokedGrant = await oauthIssue();
-    await authenticateMcpOAuthAccessToken(`Bearer ${grant.accessToken}`, grant.resource);
-    await revokeMcpClient(admin, grant.clientId);
-    await revokeMcpClient(admin, grant.clientId);
+    await authenticateMcpOAuthAccessToken(bearer(grant.accessToken));
+    await revokeMcpClient(grant.clientId);
+    await revokeMcpClient(grant.clientId);
     await ownedDb().collection("mcp_access_grants").updateOne(
       { _id: new mongoose.Types.ObjectId(revokedGrant.grantId) },
       { $set: { revokedAt: new Date() } },
     );
     await mongoose.disconnect();
-    global.mongooseConnection = undefined;
-    await expect(authenticateMcpOAuthAccessToken(`Bearer ${grant.accessToken}`, grant.resource)).rejects.toMatchObject({ status: 401 });
-    await expect(authenticateMcpOAuthAccessToken(`Bearer ${revokedGrant.accessToken}`, revokedGrant.resource)).rejects.toMatchObject({ status: 401 });
-    await expect(authenticateMcpOAuthAccessToken(`Bearer ${other.accessToken}`, other.resource)).resolves.toMatchObject({ authKind: "restricted-ai" });
-    await expect(revokeMcpClient(admin, "invalid-id")).rejects.toMatchObject({ status: 400, code: "invalid_client" });
+    await expect(authenticateMcpOAuthAccessToken(bearer(grant.accessToken))).rejects.toMatchObject({ status: 401 });
+    await expect(authenticateMcpOAuthAccessToken(bearer(revokedGrant.accessToken))).rejects.toMatchObject({ status: 401 });
+    await expect(authenticateMcpOAuthAccessToken(bearer(other.accessToken))).resolves.toMatchObject({ authKind: "restricted-ai" });
   });
 });

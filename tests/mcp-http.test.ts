@@ -2,7 +2,8 @@ import { createHash, randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST, GET, DELETE, OPTIONS } from "@/app/mcp/route";
-import { issueMcpOAuthAccessGrant } from "@/lib/mcp/access-grants";
+import type { AiGuideScope } from "@/lib/capabilities";
+import { issueMcpAccessToken } from "@/lib/mcp/access-grants";
 import { authorizeMcpClient, registerMcpClient, revokeMcpClient } from "@/lib/mcp/oauth-clients";
 import { consumeMcpToolCall, MCP_TOOL_CALLS_PER_MINUTE } from "@/lib/mcp/rate-limit";
 
@@ -14,7 +15,7 @@ if (!runId || !/^[a-z0-9_]+$/.test(runId)) throw new Error("Run database tests t
 
 const origin = "https://travel.example.test";
 const admin = { authKind: "session" as const, actorLabel: "admin@example.test", user: { id: "admin", email: "admin@example.test" } };
-const allScopes = ["guide.read", "guide.create", "guide.update", "guide.publish", "image.upload", "attachment.upload"];
+const allScopes: AiGuideScope[] = ["guide.read", "guide.create", "guide.update", "guide.publish", "image.upload", "attachment.upload"];
 const draft = {
   title: "MCP HTTP 杭州",
   slug: "mcp-http-hangzhou",
@@ -38,8 +39,10 @@ async function grant(scopes = allScopes) {
     token_endpoint_auth_method: "none",
     scope: scopes.join(" "),
   });
-  await authorizeMcpClient(admin, c.client_id, scopes as Parameters<typeof authorizeMcpClient>[2]);
-  return { clientId: c.client_id, ...await issueMcpOAuthAccessGrant(admin, { clientId: c.client_id, scopes }) };
+  await authorizeMcpClient(c.client_id, scopes);
+  const accessToken = await issueMcpAccessToken(c.client_id, scopes);
+  const row = await ownedDb().collection("mcp_access_grants").findOne({ tokenHash: createHash("sha256").update(accessToken).digest("hex") });
+  return { clientId: c.client_id, accessToken, grantId: String(row!._id) };
 }
 
 const version = "2026-07-28";
@@ -198,7 +201,7 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     expect((await POST(request(expired.accessToken, rpc("tools/list")))).status).toBe(401);
 
     const revoked = await grant();
-    await revokeMcpClient(admin, revoked.clientId);
+    await revokeMcpClient(revoked.clientId);
     expect((await POST(request(revoked.accessToken, rpc("tools/list")))).status).toBe(401);
   });
 

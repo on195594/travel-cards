@@ -69,8 +69,6 @@ export async function uploadAttachment(
   const encodedUtf8 = encodeURIComponent(safeFilename);
   const contentDisposition = `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`;
 
-  const uploadAbort = new AbortController();
-  const abortSignal = AbortSignal.any([uploadAbort.signal, AbortSignal.timeout(20_000)]);
   try {
     await getR2Client(env).send(
       new PutObjectCommand({
@@ -82,10 +80,9 @@ export async function uploadAttachment(
         ContentDisposition: contentDisposition,
         CacheControl: "public, max-age=31536000, immutable",
       }),
-      { abortSignal }
+      { abortSignal: AbortSignal.timeout(20_000) }
     );
   } catch {
-    uploadAbort.abort();
     throw new HttpError(503, "R2_UNAVAILABLE", "附件存储暂时不可用，请重试");
   }
 

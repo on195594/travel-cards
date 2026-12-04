@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import OAuth2Server from "@node-oauth/oauth2-server";
 import { assertAdminOrToken, safeTokenCompare, type AdminActor } from "@/lib/admin";
 import { AI_GUIDE_SCOPES } from "@/lib/capabilities";
 import { getAuthEnv } from "@/lib/env";
@@ -40,9 +39,6 @@ export function oauthError(error: unknown, extraHeaders?: Record<string, string>
   if (error instanceof HttpError) {
     status = error.status;
     code = /^[a-z_]+$/.test(error.code) ? error.code : "invalid_request";
-  } else if (error instanceof OAuth2Server.OAuthError) {
-    status = error.code;
-    code = status >= 500 ? "server_error" : error.name;
   }
   if (status >= 500) console.error("OAuth request failed", error instanceof Error ? error.name : "UnknownError");
   const baseHeaders = { ...OAUTH_HEADERS, ...extraHeaders };

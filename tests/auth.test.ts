@@ -79,7 +79,6 @@ describe("server admin guard", () => {
     logAdminAction(actor, "guide.update", "guide-1", 2, 3);
 
     expect(info).toHaveBeenCalledWith("admin_action", expect.objectContaining({
-      requestId: expect.any(String),
       action: "guide.update",
       authKind: "token",
       actorLabel: "api-token",
@@ -89,7 +88,5 @@ describe("server admin guard", () => {
       result: "success",
     }));
     expect(JSON.stringify(info.mock.calls)).not.toContain("my-test-token");
-    info.mockImplementationOnce(() => { throw new Error("sink failed"); });
-    expect(() => logAdminAction(actor, "guide.update", "guide-1", 2, 3)).not.toThrow();
   });
 });

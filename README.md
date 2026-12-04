@@ -6,7 +6,7 @@
 
 - 生产：<https://travel.keyi.win>，运行 `0774d2c`（2026-12-04 暖岩图志界面改版），OAuth 启用。回退：`npm run deploy -- 362bad3 --skip-tests`，本机保留旧镜像 `travel-cards:git-<提交>`。
 - 已实现：攻略 CRUD、发布与撤回，R2 封面和附件，应用内 Gemini 候选助手，`/mcp` 七个工具，以及 OAuth 管理员同意与撤销。
-- 待做：在 `2026-07-28` 协议下复验 Gemini 网页／手机端；非敏感配置后台。
+- 待做：在 `2026-07-28` 协议下复验 Gemini 网页／手机端。
 
 文档：[SPEC](./SPEC.md)（契约）、[PRODUCT](./PRODUCT.md)、[AGENTS](./AGENTS.md)、[docs 导航](./docs/README.md)（含源码目录）。
 
@@ -28,7 +28,7 @@ printf '%s' '你的管理员密码' | node scripts/hash-admin-password.mjs
 
 ## 接口
 
-- `/api/*`：REST 与 OAuth 端点；`/api/mcp-probe` 是公开的连通性探针。
+- `/api/*`：REST 与 OAuth 端点。
 - `/mcp`：正式 MCP 入口，只支持 `2026-07-28` 协议，见 SPEC 3.3。
 
 ## 部署
@@ -56,5 +56,4 @@ docker compose up -d --build   # Compose 只起 Web，接入 meemo_backend 和 n
 - `npm run lint`、`npm run typecheck`、`npm run build`
 - `npm run verify`：以上全部 + `docker compose config`
 - `npm run test:oauth`：HTTP smoke 与 OAuth/MCP 闭环，可用 `TRAVEL_CARDS_TEST_IMAGE=<image>` 指定镜像
-- `npm run test:recovery`：备份恢复演练，见 [backup-restore](./docs/backup-restore.md)
 - `node scripts/cleanup-orphaned-images.mjs`：扫描 R2 孤立文件（默认只预览，`--execute` 才删除）

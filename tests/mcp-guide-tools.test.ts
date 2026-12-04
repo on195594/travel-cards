@@ -5,7 +5,7 @@ import { POST } from "@/app/mcp/route";
 import type { ApiActor } from "@/lib/capabilities";
 import type { Guide } from "@/lib/guides/schema";
 import { getGuideById, updateGuide } from "@/lib/guides/service";
-import { issueMcpOAuthAccessGrant } from "@/lib/mcp/access-grants";
+import { issueMcpAccessToken } from "@/lib/mcp/access-grants";
 import { MCP_SERVER_INFO, registerGuideTools } from "@/lib/mcp/guide-tools";
 import { authorizeMcpClient, registerMcpClient } from "@/lib/mcp/oauth-clients";
 import * as attachmentFetch from "@/lib/storage/fetch-attachment";
@@ -67,13 +67,10 @@ async function tokenForActor(currentActor: ApiActor): Promise<string> {
     token_endpoint_auth_method: "none",
     scope: key,
   });
-  await authorizeMcpClient(admin, client.client_id, currentActor.scopes as Parameters<typeof authorizeMcpClient>[2]);
-  const grant = await issueMcpOAuthAccessGrant(admin, {
-    clientId: client.client_id,
-    scopes: currentActor.scopes,
-  });
-  grantedTokens.set(key, grant.accessToken);
-  return grant.accessToken;
+  await authorizeMcpClient(client.client_id, [...currentActor.scopes]);
+  const accessToken = await issueMcpAccessToken(client.client_id, [...currentActor.scopes]);
+  grantedTokens.set(key, accessToken);
+  return accessToken;
 }
 
 async function mcpPost(currentActor: ApiActor, method: string, params: Record<string, unknown> = {}) {

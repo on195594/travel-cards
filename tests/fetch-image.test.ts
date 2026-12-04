@@ -115,39 +115,13 @@ describe("public HTTPS image download with fake DNS and TLS transport", () => {
     expect(responses.every((response) => response.destroyed)).toBe(true);
   });
 
-  it("retries once on 429 and succeeds if the second attempt succeeds", async () => {
-    replies.push({ status: 429 }, { status: 200, body: png });
-    const result = await fetchImageFromUrl("https://images.example.test/cover.png");
-    expect(result).toEqual({ bytes: png, mime: "image/png" });
-    expect(connected).toHaveLength(2);
-    expect(responses.every((response) => response.destroyed)).toBe(true);
-  });
-
-  it("retries once on 503 and succeeds if the second attempt succeeds", async () => {
-    replies.push({ status: 503 }, { status: 200, body: png });
-    const result = await fetchImageFromUrl("https://images.example.test/cover.png");
-    expect(result).toEqual({ bytes: png, mime: "image/png" });
-    expect(connected).toHaveLength(2);
-    expect(responses.every((response) => response.destroyed)).toBe(true);
-  });
-
-  it("aborts retry when Retry-After exceeds immediate budget", async () => {
-    replies.push({ status: 429, headers: { "retry-after": "60" } });
+  it("fails on upstream 429 without retrying", async () => {
+    replies.push({ status: 429 });
     await expect(fetchImageFromUrl("https://images.example.test/cover.png")).rejects.toMatchObject({
       code: "IMAGE_FETCH_FAILED",
       message: "获取图片失败 (HTTP 429)",
     });
     expect(connected).toHaveLength(1);
-    expect(responses.every((response) => response.destroyed)).toBe(true);
-  });
-
-  it("fails with IMAGE_FETCH_FAILED when 429 retries are exhausted", async () => {
-    replies.push({ status: 429 }, { status: 429 });
-    await expect(fetchImageFromUrl("https://images.example.test/cover.png")).rejects.toMatchObject({
-      code: "IMAGE_FETCH_FAILED",
-      message: "获取图片失败 (HTTP 429)",
-    });
-    expect(connected).toHaveLength(2);
     expect(responses.every((response) => response.destroyed)).toBe(true);
   });
 

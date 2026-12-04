@@ -85,7 +85,7 @@ async function authenticate(request: Request) {
   if (origin !== null && !mcpAllowedOrigins().includes(origin)) {
     throw new HttpError(403, "CROSS_ORIGIN", "拒绝跨来源 MCP 请求");
   }
-  return authenticateMcpOAuthAccessToken(request.headers.get("authorization"), getMcpResource());
+  return authenticateMcpOAuthAccessToken(request.headers.get("authorization"));
 }
 
 const mcpHandler = createMcpHandler(

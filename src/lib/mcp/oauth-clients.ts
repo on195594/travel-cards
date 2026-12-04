@@ -1,25 +1,25 @@
 import { createHash, randomBytes } from "node:crypto";
 import mongoose, { Schema, type Model } from "mongoose";
 import { z } from "zod";
-import { assertCapability, type ApiActor, AI_GUIDE_SCOPES, type AiGuideScope } from "@/lib/capabilities";
+import { AI_GUIDE_SCOPES, type AiGuideScope } from "@/lib/capabilities";
 import { connectDb } from "@/lib/db";
 import { HttpError } from "@/lib/http";
-import { ensureMcpModelReady } from "@/lib/mcp/model-ready";
 
 export const MCP_REGISTRATION_MAX_BYTES = 16 * 1024;
 export const MCP_REGISTRATION_LIMIT = 100;
-export const MCP_OAUTH_CLIENT_COLLECTION = "mcp_oauth_clients";
+export const MCP_CLIENT_ID = /^tc_oauth_[A-Za-z0-9_-]{43}$/;
 const HOUR_MS = 60 * 60 * 1000;
 const CLIENT_LIFETIME_MS = 100 * 365 * 24 * HOUR_MS;
 
-const redirectUri = z.string().min(1).max(2048).refine((value) => {
-  try {
-    const url = new URL(value);
-    return /^https:\/\/[^/]/.test(value) && !/[\s*\\]/.test(value) && !value.includes("#") &&
-      url.protocol === "https:" && !url.username && !url.password;
-  } catch {
-    return false;
-  }
+const redirectUri = z.string().max(2048).refine((value) => {
+  if (!/^https:\/\/[^/]/.test(value) || /[\s*\\#]/.test(value) || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return !url.username && !url.password;
+});
+const scopeList = z.string().max(256).refine((value) => {
+  const scopes = value.split(" ");
+  return scopes.includes("guide.read") && new Set(scopes).size === scopes.length &&
+    scopes.every((scope) => (AI_GUIDE_SCOPES as readonly string[]).includes(scope));
 });
 const metadataSchema = z.object({
   client_name: z.string().trim().min(1).max(128).optional(),
@@ -27,11 +27,7 @@ const metadataSchema = z.object({
   token_endpoint_auth_method: z.enum(["none", "client_secret_basic", "client_secret_post"]).default("client_secret_basic"),
   grant_types: z.tuple([z.literal("authorization_code")]).default(["authorization_code"]),
   response_types: z.tuple([z.literal("code")]).default(["code"]),
-  scope: z.string().max(256).default(AI_GUIDE_SCOPES.join(" ")).refine((value) => {
-    const scopes = value.split(" ");
-    return scopes.includes("guide.read") && new Set(scopes).size === scopes.length &&
-      scopes.every((scope) => AI_GUIDE_SCOPES.some((allowed) => allowed === scope));
-  }),
+  scope: scopeList.default(AI_GUIDE_SCOPES.join(" ")),
 });
 
 export type RegisteredMcpClient = {
@@ -59,7 +55,7 @@ const clientSchema = new Schema<RegisteredMcpClient>({
   revokedAt: Date,
   authorizedAt: Date,
   authorizedScopes: { type: [String], default: undefined },
-}, { collection: MCP_OAUTH_CLIENT_COLLECTION, versionKey: false });
+}, { collection: "mcp_oauth_clients", versionKey: false });
 clientSchema.index({ clientId: 1 }, { unique: true });
 clientSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 clientSchema.index({ authorizedAt: -1 }, { sparse: true });
@@ -76,8 +72,10 @@ const Window: Model<RegistrationWindow> = mongoose.models.McpOAuthRegistrationWi
 
 async function ready() {
   await connectDb();
-  await Promise.all([ensureMcpModelReady(Client), ensureMcpModelReady(Window)]);
+  await Promise.all([Client.init(), Window.init()]);
 }
+
+const active = () => ({ expiresAt: { $gt: new Date() }, revokedAt: null });
 
 // Global DB quota, not an IP/header-based limit that untrusted proxies can bypass.
 export async function takeMcpRegistrationQuota() {
@@ -126,33 +124,32 @@ export async function registerMcpClient(input: unknown) {
 
 // Registration is metadata only; this lookup never grants access or establishes consent.
 export async function findRegisteredMcpClient(clientId: unknown): Promise<RegisteredMcpClient | null> {
-  if (typeof clientId !== "string" || !/^tc_oauth_[A-Za-z0-9_-]{43}$/.test(clientId)) return null;
+  if (typeof clientId !== "string" || !MCP_CLIENT_ID.test(clientId)) return null;
   await ready();
-  return Client.findOne({ clientId, expiresAt: { $gt: new Date() }, revokedAt: null }).lean();
+  return Client.findOne({ clientId, ...active() }).lean();
 }
 
-export async function authorizeMcpClient(actor: ApiActor, clientOrId: string | RegisteredMcpClient, scopes: AiGuideScope[]) {
-  assertCapability(actor, "config.manage");
-  const client = typeof clientOrId === "string" ? await findRegisteredMcpClient(clientOrId) : clientOrId;
-  if (!client || !scopes.includes("guide.read") || scopes.some((scope) => !client.scopes.includes(scope))) {
-    throw new HttpError(400, "invalid_client", "Client registration is not active");
-  }
-  return Client.findOneAndUpdate({ clientId: client.clientId, expiresAt: { $gt: new Date() }, revokedAt: null }, {
+export async function findAuthorizedMcpClient(clientId: string): Promise<boolean> {
+  await ready();
+  return Boolean(await Client.exists({ clientId, authorizedAt: { $exists: true }, ...active() }));
+}
+
+export async function authorizeMcpClient(clientId: string, scopes: AiGuideScope[]): Promise<boolean> {
+  await ready();
+  const result = await Client.updateOne({ clientId, ...active() }, {
     $set: { authorizedAt: new Date() }, $addToSet: { authorizedScopes: { $each: scopes } },
-  }, { returnDocument: "after" }).lean();
+  });
+  return result.matchedCount === 1;
 }
 
-export async function listMcpClientAuthorizations(actor: ApiActor) {
-  assertCapability(actor, "config.manage");
+export async function listMcpClientAuthorizations() {
   await ready();
   return Client.find({ authorizedAt: { $exists: true }, expiresAt: { $gt: new Date() } })
     .select("clientId clientName authorizedAt authorizedScopes expiresAt revokedAt -_id").sort({ authorizedAt: -1 }).lean();
 }
 
-export async function revokeMcpClient(actor: ApiActor, clientId: string): Promise<void> {
-  assertCapability(actor, "config.manage");
-  if (!/^tc_oauth_[A-Za-z0-9_-]{43}$/.test(clientId)) throw new HttpError(400, "invalid_client", "Invalid client");
+// Revoking the client invalidates its pending intents, codes and tokens across all workers.
+export async function revokeMcpClient(clientId: string): Promise<void> {
   await ready();
-  // This persistent root state invalidates intents, codes and tokens across all workers.
   await Client.updateOne({ clientId, revokedAt: null }, { $set: { revokedAt: new Date() } });
 }

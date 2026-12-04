@@ -8,7 +8,7 @@ export type AiGuideScope = typeof AI_GUIDE_SCOPES[number];
 export type ApiActor = AdminActor | { authKind: "restricted-ai"; actorLabel: string; scopes: readonly AiGuideScope[] };
 export type ApiCapability =
   | "guide.read" | "guide.create" | "guide.update" | "guide.publish"
-  | "guide.unpublish" | "guide.delete" | "image.upload" | "attachment.upload" | "assistant.use" | "config.manage";
+  | "guide.unpublish" | "guide.delete" | "image.upload" | "attachment.upload" | "assistant.use";
 
 const grants: Record<ApiCapability, readonly ApiActor["authKind"][]> = {
   "guide.read": ["session", "token", "restricted-ai"],
@@ -20,12 +20,11 @@ const grants: Record<ApiCapability, readonly ApiActor["authKind"][]> = {
   "image.upload": ["session", "token", "restricted-ai"],
   "attachment.upload": ["session", "token", "restricted-ai"],
   "assistant.use": ["session", "token"],
-  "config.manage": ["session"],
 };
 
 export function hasCapability(actor: ApiActor, capability: ApiCapability): boolean {
-  if (!Object.hasOwn(grants, capability) || !grants[capability].includes(actor.authKind)) return false;
-  return actor.authKind !== "restricted-ai" || (Array.isArray(actor.scopes) && actor.scopes.some((scope) => scope === capability));
+  if (!grants[capability].includes(actor.authKind)) return false;
+  return actor.authKind !== "restricted-ai" || actor.scopes.some((scope) => scope === capability);
 }
 
 export function assertCapability(actor: ApiActor, capability: ApiCapability): void {

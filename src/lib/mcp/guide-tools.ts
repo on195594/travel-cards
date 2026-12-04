@@ -8,7 +8,7 @@ import {
   expectedRevisionSchema,
   guideCreateInputSchema,
   guidePatchSchema,
-  guideSummarySchema,
+  toGuideSummary,
   MAX_SEARCH_QUERY_LENGTH,
   type Guide,
   type GuideAttachment,
@@ -94,7 +94,7 @@ const inputs = {
 type ToolName = keyof typeof inputs;
 
 function guideResult(guide: Guide, mode: "full" | "summary" | undefined) {
-  return mode === "summary" ? guideSummarySchema.parse(guide) : guide;
+  return mode === "summary" ? toGuideSummary(guide) : guide;
 }
 
 async function uploadTarget(actor: ApiActor, guideId?: string, expectedRevision?: number) {

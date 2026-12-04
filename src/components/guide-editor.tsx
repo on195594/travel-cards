@@ -65,8 +65,9 @@ export function mergeSavedSnapshot(
 
 type ClientRequestResult<T> =
   | { kind: "ok"; data: T }
-  | { kind: "error"; status: number; message: string }
-  | { kind: "unknown" };
+  | { kind: "error"; status: number; message: string };
+
+const LOST_RESPONSE = "请求失败或超时，结果未确认；请刷新页面核对后再继续。";
 
 function errorMessage(value: unknown): string | undefined {
   if (!isRecord(value) || !isRecord(value.error)) return undefined;
@@ -117,7 +118,6 @@ export async function requestJson<T>(
   options: RequestInit,
   isSuccess: (value: unknown) => value is T,
   timeoutMs = 15_000,
-  serverErrorsAreUnknown = false
 ): Promise<ClientRequestResult<T>> {
   try {
     const response = await fetch(url, {
@@ -128,17 +128,10 @@ export async function requestJson<T>(
     const data: unknown = response.status === 204
       ? null
       : await response.json().catch(() => undefined);
-    if (!response.ok) {
-      if (serverErrorsAreUnknown && response.status >= 500) return { kind: "unknown" };
-      return {
-        kind: "error",
-        status: response.status,
-        message: errorMessage(data) ?? "请求失败，请重试。",
-      };
-    }
-    return isSuccess(data) ? { kind: "ok", data } : { kind: "unknown" };
+    if (response.ok && isSuccess(data)) return { kind: "ok", data };
+    return { kind: "error", status: response.status, message: errorMessage(data) ?? LOST_RESPONSE };
   } catch {
-    return { kind: "unknown" };
+    return { kind: "error", status: 0, message: LOST_RESPONSE };
   }
 }
 
@@ -196,9 +189,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
   const isClient = useSyncExternalStore(subscribeToClient, () => true, () => false);
   const [busy, setBusy] = useState(false);
   const [freezeEditor, setFreezeEditor] = useState(false);
-  const [unknownWrite, setUnknownWrite] = useState(false);
   const isSubmittingRef = useRef(false);
-  const unknownWriteRef = useRef(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved ? contentOf(saved) : blank)
     || (daysInput !== null && Number(daysInput) !== draft.days);
 
@@ -242,13 +233,8 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     field("itinerary", draft.itinerary.map((day, index) => index === dayIndex ? { ...day, items: day.items.map((item, inner) => inner === itemIndex ? { ...item, [key]: value } : item) } : day));
   }
 
-  type GuideRequestResult =
-    | { kind: "ok"; guide: Guide }
-    | { kind: "error" }
-    | { kind: "unknown" };
-
-  function beginOperation(blockOnUnknownWrite = false) {
-    if (isSubmittingRef.current || (blockOnUnknownWrite && unknownWriteRef.current)) return false;
+  function beginOperation() {
+    if (isSubmittingRef.current) return false;
     isSubmittingRef.current = true;
     setBusy(true);
     setMessage(null);
@@ -261,64 +247,29 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     setFreezeEditor(false);
   }
 
-  function markUnknownWrite() {
-    unknownWriteRef.current = true;
-    setUnknownWrite(true);
-  }
-
-  async function request(url: string, options: RequestInit): Promise<GuideRequestResult> {
+  // Optimistic revision checks make a retried save or transition safe: a stale write returns 409.
+  async function request(url: string, options: RequestInit): Promise<Guide | undefined> {
     const result = await requestJson(url, {
       ...options,
       headers: { "content-type": "application/json" },
-    }, isGuideResponse, 15_000, true);
-    if (result.kind === "error") {
-      setMessage({ kind: "error", text: result.status === 409
-        ? "保存冲突：服务器已有更新。当前表单内容已保留，请另行复制后刷新页面再合并。"
-        : result.message });
-      return { kind: "error" };
-    }
-    return result.kind === "ok"
-      ? { kind: "ok", guide: result.data.guide }
-      : { kind: "unknown" };
-  }
-
-  async function markUnknown(operation: string, guideId?: string) {
-    markUnknownWrite();
-    let observed = "";
-    if (guideId) {
-      try {
-        const response = await fetch(`/api/guides/${guideId}`, {
-          cache: "no-store",
-          signal: AbortSignal.timeout(5_000),
-        });
-        if (response.status === 404) {
-          observed = "只读核对：服务端当前已无此攻略。";
-        } else if (response.ok) {
-          const data = await response.json();
-          if (data?.guide) {
-            observed = `只读核对：服务端当前为${data.guide.status === "published" ? "已发布" : "草稿"}，版本 ${data.guide.revision}。`;
-          }
-        }
-      } catch {}
-    }
-    setMessage({ kind: "error", text: `${operation}结果未知，请勿直接重试。${observed}请刷新页面并核对列表后再继续。` });
+    }, isGuideResponse);
+    if (result.kind === "ok") return result.data.guide;
+    setMessage({ kind: "error", text: result.status === 409
+      ? "保存冲突：服务器已有更新。当前表单内容已保留，请另行复制后刷新页面再合并。"
+      : result.message });
+    return undefined;
   }
 
   async function saveSnapshot(announce: boolean): Promise<Guide | undefined> {
     const snapshot = draft;
     const previous = saved;
     const body = previous ? { ...snapshot, expectedRevision: previous.revision } : snapshot;
-    const result = await request(previous ? `/api/guides/${previous.id}` : "/api/guides", {
+    const guide = await request(previous ? `/api/guides/${previous.id}` : "/api/guides", {
       method: previous ? "PATCH" : "POST",
       body: JSON.stringify(body),
     });
-    if (result.kind === "unknown") {
-      await markUnknown("保存", previous?.id);
-      return undefined;
-    }
-    if (result.kind === "error") return undefined;
+    if (!guide) return undefined;
 
-    const guide = result.guide;
     setSaved(guide);
     setDraft((current) => mergeSavedSnapshot(current, snapshot, guide));
     if (announce) setMessage({ kind: "success", text: "已保存。" });
@@ -328,7 +279,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
   }
 
   async function save(): Promise<Guide | undefined> {
-    if (!beginOperation(true)) return undefined;
+    if (!beginOperation()) return undefined;
     try {
       return await saveSnapshot(true);
     } finally {
@@ -337,27 +288,23 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
   }
 
   async function transition(action: "publish" | "unpublish") {
-    if (!beginOperation(true)) return;
+    if (!beginOperation()) return;
     if (action === "publish") setFreezeEditor(true);
     const applyTransition = async (current: Guide) => {
-      const result = await request(`/api/guides/${current.id}/${action}`, {
+      const guide = await request(`/api/guides/${current.id}/${action}`, {
         method: "POST",
         body: JSON.stringify({ expectedRevision: current.revision }),
       });
-      if (result.kind === "unknown") {
-        await markUnknown(action === "publish" ? "保存已成功，但发布" : "撤回", current.id);
-        return;
-      }
-      if (result.kind === "error") {
+      if (!guide) {
         if (action === "publish") {
           setMessage((previous) => ({ kind: "error", text: `攻略已保存，但发布失败：${previous?.text || "请检查必填项。"}` }));
         }
         return;
       }
 
-      setSaved(result.guide);
+      setSaved(guide);
       if (action === "publish") {
-        setDraft((currentDraft) => ({ ...currentDraft, slug: result.guide.slug }));
+        setDraft((currentDraft) => ({ ...currentDraft, slug: guide.slug }));
       }
       setMessage({ kind: "success", text: action === "publish" ? "已发布。" : "已撤回为草稿；表单中的未保存内容仍保留。" });
     };
@@ -378,9 +325,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     file: File | undefined;
     endpoint: string;
     appendFields?: (form: FormData, file: File) => void;
-    loadErrorMessage: string;
-    unknownMessage: string;
-    validate: (schemas: typeof import("@/lib/guides/schema"), value: unknown) => value is T;
+    isSuccess: (value: unknown) => value is T;
     onSuccess: (data: T) => void;
   }) {
     if (!options.file || !beginOperation()) return;
@@ -388,25 +333,9 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
       const form = new FormData();
       form.append("file", options.file);
       options.appendFields?.(form, options.file);
-      const schemas = await import("@/lib/guides/schema").catch(() => undefined);
-      if (!schemas) {
-        setMessage({ kind: "error", text: options.loadErrorMessage });
-        return;
-      }
-      const result = await requestJson(
-        options.endpoint,
-        { method: "POST", body: form },
-        (value): value is T => options.validate(schemas, value),
-        60_000,
-        true,
-      );
+      const result = await requestJson(options.endpoint, { method: "POST", body: form }, options.isSuccess, 60_000);
       if (result.kind === "error") {
         setMessage({ kind: "error", text: result.message });
-        return;
-      }
-      if (result.kind === "unknown") {
-        markUnknownWrite();
-        setMessage({ kind: "error", text: options.unknownMessage });
         return;
       }
       options.onSuccess(result.data);
@@ -419,9 +348,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     await uploadAsset<ImageUpload>({
       file,
       endpoint: "/api/uploads",
-      loadErrorMessage: "图片上传组件加载失败，请重试。",
-      unknownMessage: "图片上传结果未知，请勿直接重试；请先在对象存储中核对。",
-      validate: (schemas, value): value is ImageUpload => schemas.imageUploadSchema.safeParse(value).success,
+      isSuccess: (value): value is ImageUpload => isRecord(value) && typeof value.publicUrl === "string",
       onSuccess: (image) => {
         setDraft((current) => ({
           ...current,
@@ -440,13 +367,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
       file,
       endpoint: "/api/attachments",
       appendFields: (form, target) => form.append("name", target.name),
-      loadErrorMessage: "附件组件加载失败，请重试。",
-      unknownMessage: "附件上传结果未知，请勿直接重试；请先在对象存储中核对。",
-      validate: (schemas, value): value is { attachment: GuideAttachment } =>
-        typeof value === "object" &&
-        value !== null &&
-        "attachment" in value &&
-        schemas.guideAttachmentSchema.safeParse((value as Record<string, unknown>).attachment).success,
+      isSuccess: (value): value is { attachment: GuideAttachment } => isRecord(value) && isRecord(value.attachment),
       onSuccess: ({ attachment }) => {
         setDraft((current) => ({
           ...current,
@@ -468,10 +389,6 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
       }, isAiResponse, 60_000);
       if (result.kind === "error") {
         setMessage({ kind: "error", text: result.message });
-        return;
-      }
-      if (result.kind === "unknown") {
-        setMessage({ kind: "error", text: "AI 请求结果未知，可按需重试。" });
         return;
       }
       if (result.data.result.kind === "clarification") {
@@ -500,22 +417,18 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
   }
 
   async function remove() {
-    if (!saved || isSubmittingRef.current || unknownWriteRef.current || !window.confirm("确定删除这篇攻略？此操作无法撤销。") || !beginOperation(true)) return;
+    if (!saved || isSubmittingRef.current || !window.confirm("确定删除这篇攻略？此操作无法撤销。") || !beginOperation()) return;
     try {
       const result = await requestJson(`/api/guides/${saved.id}`, {
         method: "DELETE",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ expectedRevision: saved.revision }),
-      }, (value): value is null => value === null, 15_000, true);
+      }, (value): value is null => value === null);
       if (result.kind === "ok") {
         router.push("/admin/guides");
         return;
       }
-      if (result.kind === "error") {
-        setMessage({ kind: "error", text: result.message });
-      } else {
-        await markUnknown("删除", saved.id);
-      }
+      setMessage({ kind: "error", text: result.message });
     } finally {
       finishOperation();
     }
@@ -531,15 +444,15 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
           {dirty && <p className="hint">有未保存的修改</p>}
         </div>
         <div className="actions">
-          <button type="button" disabled={busy || unknownWrite} onClick={save}>
+          <button type="button" disabled={busy} onClick={save}>
             {busy ? "处理中…" : saved?.status === "published" ? "保存并更新公开内容" : "保存攻略"}
           </button>
           {saved?.status === "published" ? (
-            <button className="secondary" type="button" disabled={busy || unknownWrite} onClick={() => transition("unpublish")}>撤回</button>
+            <button className="secondary" type="button" disabled={busy} onClick={() => transition("unpublish")}>撤回</button>
           ) : (
-            <button className="secondary" type="button" disabled={busy || unknownWrite} onClick={() => transition("publish")}>发布攻略</button>
+            <button className="secondary" type="button" disabled={busy} onClick={() => transition("publish")}>发布攻略</button>
           )}
-          {saved && <button className="danger" type="button" disabled={busy || unknownWrite} onClick={remove}>删除攻略</button>}
+          {saved && <button className="danger" type="button" disabled={busy} onClick={remove}>删除攻略</button>}
         </div>
       </header>
 
@@ -637,7 +550,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
-                  disabled={busy || unknownWrite}
+                  disabled={busy}
                   onChange={(event) => {
                     void uploadCover(event.target.files?.[0]);
                     event.currentTarget.value = "";
@@ -912,7 +825,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
                           value={att.name}
                           maxLength={200}
                           required
-                          disabled={busy || unknownWrite}
+                          disabled={busy}
                           onChange={(e) =>
                             field(
                               "attachments",
@@ -941,7 +854,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
                           type="text"
                           value={att.description ?? ""}
                           maxLength={1000}
-                          disabled={busy || unknownWrite}
+                          disabled={busy}
                           onChange={(e) =>
                             field(
                               "attachments",
@@ -959,7 +872,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
                     <button
                       className="text-button attachment-remove"
                       type="button"
-                      disabled={busy || unknownWrite}
+                      disabled={busy}
                       onClick={() => field("attachments", draft.attachments?.filter((_, i) => i !== index) ?? [])}
                     >
                       移除附件
@@ -973,7 +886,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
               <input
                 type="file"
                 accept=".gpx,.kml,.pdf,application/pdf,application/gpx+xml"
-                disabled={busy || unknownWrite}
+                disabled={busy}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (file) {
@@ -985,7 +898,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
             </label>
           </section>
 
-          <button type="submit" disabled={busy || unknownWrite}>
+          <button type="submit" disabled={busy}>
             {saved?.status === "published" ? "保存并更新公开内容" : "保存攻略"}
           </button>
           </fieldset>

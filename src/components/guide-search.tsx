@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { GuideSummary } from "@/lib/guides/schema";
-import { guideSummarySchema } from "@/lib/guides/schema";
 import Link from "next/link";
 import { GuideCard } from "@/components/guide-card";
 import { SiteHeader } from "@/components/site-header";
@@ -49,11 +48,10 @@ export function GuideSearch({ initialGuides, initialQuery = "", initialSearchFai
       fetch(`/api/guides?q=${encodeURIComponent(q)}`, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) })
         .then((response) => {
           if (!response.ok) throw new Error("search failed");
-          return response.json() as Promise<{ guides?: unknown }>;
+          return response.json() as Promise<{ guides: GuideSummary[] }>;
         })
         .then((data) => {
-          const guides = guideSummarySchema.array().parse(data.guides);
-          if (!controller.signal.aborted) setRemoteSearch({ query: q, status: "success", guides });
+          if (!controller.signal.aborted) setRemoteSearch({ query: q, status: "success", guides: data.guides });
         })
         .catch(() => {
           if (controller.signal.aborted) return;

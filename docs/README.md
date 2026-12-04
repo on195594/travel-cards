@@ -21,7 +21,7 @@
 | `src/lib/guides/` | schema / repository / service / navigation |
 | `src/lib/mcp/` | 工具注册（`guide-tools.ts`）、OAuth 客户端、授权码及令牌（`/mcp` 协议由官方 SDK 承担） |
 | `src/lib/ai/`、`src/lib/storage/` | Gemini 候选助手；图片与附件上传、下载、响应式 WebP |
-| `tests/`、`scripts/` | 测试、隔离 MongoDB、HTTP smoke、恢复演练、发布与运维脚本 |
+| `tests/`、`scripts/` | 测试、隔离 MongoDB、HTTP smoke、发布与运维脚本 |
 | `public/` | 静态资源；无 import 引用不代表可删（如 `travel-hero.webp` 仍有外部访问） |
 | `tmp/`、`backups/` | 忽略的短期工作区与本地恢复材料 |
 | `.env.local` | 本地凭证；不提交 |

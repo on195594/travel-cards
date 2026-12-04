@@ -125,46 +125,6 @@ export const guideSchema = draftGuideObject.extend({
   updatedAt: z.string().datetime(),
 }).superRefine(checkDayNumbers);
 
-const baseSummaryObject = z.object({
-  id: z.string(),
-  title: z.string(),
-  slug: optionalSlug,
-  destination: z.string(),
-  excerpt: z.string(),
-  days: z.number().int().min(1),
-  coverImage: draftGuideObject.shape.coverImage.optional(),
-  hasRouteTrack: z.boolean().optional(),
-  hasAttachments: z.boolean().optional(),
-  status: z.enum(["draft", "published"]),
-  revision: z.number().int().min(1),
-  publishedAt: z.string().datetime().optional(),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
-});
-
-export const guideSummarySchema = z.preprocess((val) => {
-  if (typeof val === "object" && val !== null) {
-    const record = val as Record<string, unknown>;
-    const attachments = Array.isArray(record.attachments) ? record.attachments : undefined;
-    const hasRouteTrack = record.hasRouteTrack !== undefined
-      ? record.hasRouteTrack
-      : attachments
-        ? attachments.some((a) => typeof a === "object" && a !== null && ((a as Record<string, unknown>).type === "gpx" || (a as Record<string, unknown>).type === "kml")) || undefined
-        : undefined;
-    const hasAttachments = record.hasAttachments !== undefined
-      ? record.hasAttachments
-      : attachments
-        ? attachments.length > 0 || undefined
-        : undefined;
-    return {
-      ...record,
-      ...(hasRouteTrack !== undefined ? { hasRouteTrack } : {}),
-      ...(hasAttachments !== undefined ? { hasAttachments } : {}),
-    };
-  }
-  return val;
-}, baseSummaryObject);
-
 export const guidePatchSchema = z.object({
   expectedRevision: z.number().int().min(1),
   title: z.string().trim().max(200).optional(),
@@ -184,7 +144,20 @@ export const MAX_SEARCH_QUERY_LENGTH = 200;
 export type GuideListOptions = { q?: string; limit?: number };
 
 export type Guide = z.infer<typeof guideSchema>;
-export type GuideSummary = z.infer<typeof guideSummarySchema>;
+export type GuideSummary = Pick<Guide, "id" | "title" | "slug" | "destination" | "excerpt" | "days" | "coverImage" | "status" | "revision" | "publishedAt" | "createdAt" | "updatedAt"> & {
+  hasRouteTrack?: true;
+  hasAttachments?: true;
+};
+
+export function toGuideSummary(guide: GuideSummary & { attachments?: { type: string }[] }): GuideSummary {
+  const { id, title, slug, destination, excerpt, days, coverImage, status, revision, publishedAt, createdAt, updatedAt } = guide;
+  const attachments = guide.attachments ?? [];
+  return {
+    id, title, slug, destination, excerpt, days, coverImage, status, revision, publishedAt, createdAt, updatedAt,
+    ...(attachments.some((a) => a.type === "gpx" || a.type === "kml") && { hasRouteTrack: true }),
+    ...(attachments.length > 0 && { hasAttachments: true }),
+  };
+}
 export type GuideDraftInput = z.infer<typeof guideDraftInputSchema>;
 export type GuideCandidate = z.infer<typeof guideCandidateSchema>;
 export type GuideAnswer = z.infer<typeof guideAnswerSchema>;

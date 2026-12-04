@@ -40,7 +40,7 @@ export type FetchPublicOptions = {
 
 /**
  * Fetches bytes from a public HTTPS URL with SSRF private-IP blocking, DNS pinning,
- * bounded redirects, single retry on 429/503, and streaming size caps.
+ * bounded redirects and streaming size caps.
  */
 export async function fetchPublicBytes(
   rawUrl: string,
@@ -54,7 +54,6 @@ export async function fetchPublicBytes(
     throw new HttpError(400, "INVALID_URL", `${label} URL 格式无效`);
   }
   const signal = AbortSignal.timeout(15_000);
-  let retriesLeft = 1;
   try {
     for (let hop = 0; hop < 5; hop++) {
       if (target.protocol !== "https:" || target.username || target.password) {
@@ -98,34 +97,6 @@ export async function fetchPublicBytes(
           } catch {
             throw new HttpError(400, "INVALID_URL", "重定向目标地址无效");
           }
-          continue;
-        }
-        if ((status === 429 || status === 503) && retriesLeft > 0) {
-          retriesLeft--;
-          hop--;
-          let delayMs = 1000;
-          const retryAfterHeader = response.headers["retry-after"];
-          if (retryAfterHeader) {
-            const seconds = Number.parseInt(retryAfterHeader, 10);
-            if (Number.isFinite(seconds) && seconds > 0) {
-              if (seconds > 5) {
-                throw new HttpError(400, fetchErrorCode, `获取${label}失败 (HTTP ${status})`);
-              }
-              delayMs = seconds * 1000;
-            }
-          }
-          signal.throwIfAborted();
-          await new Promise<void>((resolve, reject) => {
-            const timer = setTimeout(() => {
-              signal.removeEventListener("abort", onAbort);
-              resolve();
-            }, delayMs);
-            const onAbort = () => {
-              clearTimeout(timer);
-              reject(signal.reason);
-            };
-            signal.addEventListener("abort", onAbort, { once: true });
-          });
           continue;
         }
         if (status < 200 || status >= 300) {
