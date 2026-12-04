@@ -181,7 +181,7 @@ export async function POST(request: Request) {
 
   let parsedBody: unknown;
   try {
-    parsedBody = await readJsonBody(request);
+    parsedBody = await readJsonBody(request, 8 * 1024 * 1024);
   } catch (error) {
     if (error instanceof HttpError) {
       return jsonRpcError(null, error.code === "INVALID_JSON" ? -32700 : -32600, "Invalid request body", error.status, cors);

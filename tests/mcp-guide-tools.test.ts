@@ -1,3 +1,5 @@
+import { S3Client } from "@aws-sdk/client-s3";
+import sharp from "sharp";
 import { McpServer } from "@modelcontextprotocol/server";
 import mongoose from "mongoose";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -163,7 +165,7 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
       const annotations = tool.annotations as { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean };
       expect(annotations.readOnlyHint).toBe(["list_guides", "get_guide"].includes(tool.name as string));
       expect(annotations.destructiveHint).toBe(!annotations.readOnlyHint);
-      expect(annotations.openWorldHint).toBe(["create_guide", "upload_image", "upload_attachment"].includes(tool.name as string));
+      expect(annotations.openWorldHint).toBe(["create_guide", "update_guide", "upload_image", "upload_attachment"].includes(tool.name as string));
     }
   });
 
@@ -192,6 +194,66 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
       beforeRevision: 2,
       afterRevision: 3,
     }));
+  });
+
+  it("publishes an inline PNG through the WebP pipeline and patches only supplied fields", async () => {
+    vi.stubEnv("R2_ENDPOINT", "https://r2.example.test");
+    vi.stubEnv("R2_BUCKET", "test");
+    vi.stubEnv("R2_ACCESS_KEY_ID", "fake");
+    vi.stubEnv("R2_SECRET_ACCESS_KEY", "fake");
+    vi.stubEnv("R2_PUBLIC_BASE_URL", "https://images.example.test/");
+    const send = vi.spyOn(S3Client.prototype, "send").mockResolvedValue({} as never);
+    const { uploadImage } = await vi.importActual<typeof import("@/lib/storage/r2")>("@/lib/storage/r2");
+    uploadImageMock.mockImplementation(uploadImage);
+    const png = await sharp({ create: { width: 1600, height: 100, channels: 3, background: "white" } }).png().toBuffer();
+    const inline = png.toString("base64");
+    const created = textPayload(await callTool(actor, "create_guide", {
+      ...draft, coverImage: undefined, coverImageBase64: "data:image/png;base64," + inline, coverImageAlt: "白色", publish: true,
+    })).guide;
+    expect(created).toMatchObject({ revision: 1, publicUrl: origin + "/guides/" + draft.slug, status: "published" });
+    expect(created.coverImage.variants.map((v: { width: number }) => v.width)).toEqual([480, 960, 1600]);
+    expect(send).toHaveBeenCalledTimes(4);
+    const renamed = textPayload(await callTool(actor, "update_guide", { slug: draft.slug, expectedRevision: 1, title: "新标题" })).guide;
+    const replaced = textPayload(await callTool(actor, "update_guide", {
+      id: created.id, expectedRevision: 2, coverImageBase64: inline, coverImageMimeType: "image/png",
+    })).guide;
+    expect(renamed).toEqual({ ...created, title: "新标题", revision: 2, updatedAt: expect.any(String) });
+    expect(replaced).toEqual({ ...renamed, revision: 3, updatedAt: expect.any(String), coverImage: expect.objectContaining({ alt: "白色" }) });
+    expect(replaced.coverImage.publicUrl).not.toBe(created.coverImage.publicUrl);
+    expect(replaced.updatedAt > renamed.updatedAt).toBe(true);
+  });
+
+  it("updates alt and publishes a draft in a single revision", async () => {
+    const current = await create();
+    const result = textPayload(await callTool(actor, "update_guide", {
+      slug: draft.slug, expectedRevision: 1, coverImageAlt: "新描述", publish: true, responseMode: "summary",
+    })).guide;
+    expect(result).toMatchObject({ id: current.id, revision: 2, status: "published", publicUrl: origin + "/guides/" + draft.slug, coverImage: { ...current.coverImage, alt: "新描述" } });
+    expect(uploadImageMock).not.toHaveBeenCalled();
+  });
+
+  it("returns actionable errors without saving a failed cover patch", async () => {
+    const current = await create();
+    const patch = (fields: Record<string, unknown>) => callTool(actor, "update_guide", { slug: draft.slug, expectedRevision: 1, ...fields });
+    for (const [fields, field] of [
+      [{ coverImageBase64: validPngBase64, coverImageUrl: "https://example.test/photo.png" }, "coverImageBase64"],
+      [{ coverImageBase64: validPngBase64 + "!" }, "coverImageBase64"],
+      [{ coverImageBase64: validPngBase64, coverImageMimeType: "image/jpeg" }, "coverImageMimeType"],
+      [{ coverImageBase64: Buffer.alloc(4 * 1024 * 1024 + 1).toString("base64") }, "coverImageBase64"],
+      [{ itinerary: [{ day: 1, items: [] }] }, "itinerary[0].title"],
+    ] as const) {
+      const res = await patch(fields);
+      expect(JSON.parse(res.result!.content[0].text!)).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR", field } });
+    }
+    const missing = await patch({ slug: "mcp-tool-not-found" });
+    expect(JSON.parse(missing.result!.content[0].text!)).toMatchObject({ ok: false, error: { code: "NOT_FOUND", field: "slug" } });
+    vi.spyOn(imageFetch, "fetchImageFromUrl").mockRejectedValue(new Error("timeout"));
+    const timedOut = await patch({ coverImageUrl: "https://example.test/slow.jpg" });
+    expect(JSON.parse(timedOut.result!.content[0].text!)).toMatchObject({ ok: false, error: { code: "IMAGE_UPLOAD_FAILED", field: "coverImageUrl" } });
+    uploadImageMock.mockRejectedValue(new Error("storage unavailable"));
+    const failed = await patch({ coverImageBase64: validPngBase64 });
+    expect(JSON.parse(failed.result!.content[0].text!)).toMatchObject({ ok: false, error: { code: "IMAGE_UPLOAD_FAILED", field: "coverImageBase64" } });
+    expect({ ...await getGuideById(current.id), publicUrl: null }).toEqual(current);
   });
 
   it("supports omitted arguments for listing", async () => {
@@ -236,7 +298,7 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
     expect(updated.result!.structuredContent!.guide).not.toHaveProperty("sources");
 
     const stale = await callTool(actor, "update_guide", { id: summary.id, expectedRevision: 1, title: "不应覆盖", responseMode: "summary" });
-    expect(stale.result).toMatchObject({ isError: true, structuredContent: { error: { status: 409, code: "REVISION_CONFLICT" } } });
+    expect(stale.result).toMatchObject({ isError: true, structuredContent: { error: { code: "CONFLICT", field: "expectedRevision" } } });
 
     const published = await callTool(actor, "publish_guide", { id: summary.id, expectedRevision: 2, responseMode: "summary" });
     expect(published.result!.structuredContent!.guide).toMatchObject({ revision: 3, status: "published" });
@@ -249,38 +311,38 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
   it("supports direct publishing but preserves completeness, slug uniqueness and revision checks", async () => {
     expect((await callTool(actor, "create_guide", { title: "未完成", publish: true })).result).toMatchObject({
       isError: true,
-      structuredContent: { error: { code: "PUBLISH_REQUIREMENTS" } },
+      structuredContent: { error: { code: "VALIDATION_ERROR" } },
     });
 
     const guide = await create(true);
     expect(guide.status).toBe("published");
     expect((await callTool(actor, "create_guide", { ...draft, publish: true })).result).toMatchObject({
       isError: true,
-      structuredContent: { error: { status: 409, code: "SLUG_CONFLICT" } },
+      structuredContent: { error: { code: "CONFLICT", field: "slug" } },
     });
     expect((await callTool(actor, "update_guide", { id: guide.id, expectedRevision: 1, title: "" })).result).toMatchObject({
       isError: true,
-      structuredContent: { error: { code: "PUBLISH_REQUIREMENTS" } },
+      structuredContent: { error: { code: "VALIDATION_ERROR" } },
     });
     expect((await callTool(actor, "update_guide", { id: guide.id, expectedRevision: 1, slug: "mcp-tool-changed" })).result).toMatchObject({
       isError: true,
-      structuredContent: { error: { code: "PUBLISHED_SLUG_IMMUTABLE" } },
+      structuredContent: { error: { code: "VALIDATION_ERROR", field: "slug" } },
     });
 
     const patch = { id: guide.id, expectedRevision: 1, excerpt: "新简介" };
     await callTool(actor, "update_guide", patch);
     expect((await callTool(actor, "update_guide", patch)).result).toMatchObject({
       isError: true,
-      structuredContent: { error: { status: 409, code: "REVISION_CONFLICT" } },
+      structuredContent: { error: { code: "CONFLICT", field: "expectedRevision" } },
     });
     expect((await callTool(actor, "publish_guide", { id: guide.id, expectedRevision: 1 })).result).toMatchObject({
       isError: true,
-      structuredContent: { error: { status: 409, code: "REVISION_CONFLICT" } },
+      structuredContent: { error: { code: "CONFLICT", field: "expectedRevision" } },
     });
     expect(await getGuideById(guide.id)).toMatchObject({ revision: 2, excerpt: "新简介", status: "published" });
   });
 
-  it("maps post-schema updateGuide ZodError after merging existing guide to 400 VALIDATION_ERROR with issues", async () => {
+  it("maps post-schema updateGuide ZodError after merging existing guide to a field-specific VALIDATION_ERROR", async () => {
     const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
     const twoDay = await callTool(actor, "create_guide", {
       ...draft,
@@ -301,10 +363,9 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
       isError: true,
       structuredContent: {
         error: {
-          status: 400,
           code: "VALIDATION_ERROR",
           message: expect.stringContaining("超出总天数"),
-          issues: expect.arrayContaining([expect.objectContaining({ path: "itinerary", message: expect.stringContaining("超出总天数") })]),
+          field: "itinerary",
         },
       },
     });
@@ -323,9 +384,8 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
       isError: true,
       structuredContent: {
         error: {
-          status: 400,
           code: "VALIDATION_ERROR",
-          issues: expect.arrayContaining([expect.objectContaining({ path: "itinerary", message: expect.stringContaining("超出总天数") })]),
+          field: "itinerary",
         },
       },
     });
@@ -370,6 +430,7 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
     const variants = [{ objectKey: "guides/new-cover-480w.webp", publicUrl: "https://images.example.test/new-cover-480w.webp", width: 480, height: 320 }];
     uploadImageMock.mockResolvedValue({ objectKey: "guides/new-cover.png", publicUrl: "https://images.example.test/new-cover.png", variants });
     const standalone = await callTool(actor, "upload_image", { data: validPngBase64, alt: "西湖日出" });
+    expect(textPayload(standalone).url).toBe("https://images.example.test/new-cover.png");
     expect(textPayload(standalone).coverImage).toEqual({
       variants,
       objectKey: "guides/new-cover.png",
@@ -400,15 +461,15 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
 
     expect((await callTool(actor, "upload_image", { data: "not-an-image", alt: "bad" })).result).toMatchObject({
       isError: true,
-      structuredContent: { error: { code: "INVALID_IMAGE" } },
+      structuredContent: { error: { code: "VALIDATION_ERROR", field: "data" } },
     });
     expect((await callTool(actor, "upload_image", { url: "https://127.0.0.1/private.png", alt: "ssrf" })).result).toMatchObject({
       isError: true,
-      structuredContent: { error: { code: "INVALID_URL" } },
+      structuredContent: { error: { code: "IMAGE_UPLOAD_FAILED", field: "url" } },
     });
     expect((await callTool(actor, "upload_image", { url: "https://[::1]/private.png", alt: "ssrf-ipv6" })).result).toMatchObject({
       isError: true,
-      structuredContent: { error: { code: "INVALID_URL" } },
+      structuredContent: { error: { code: "IMAGE_UPLOAD_FAILED", field: "url" } },
     });
     expect((await callTool(actor, "upload_image", { url: "https://example.com/pic.png", data: validPngBase64, alt: "both" })).result?.isError).toBe(true);
     expect((await callTool(actor, "upload_image", { data: validPngBase64, alt: "rev-without-id", expectedRevision: 1 })).result?.isError).toBe(true);
@@ -498,11 +559,11 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
 
     expect((await callTool(actor, name, { ...args, guideId: "0".repeat(24), expectedRevision: 1 })).result).toMatchObject({
       isError: true,
-      structuredContent: { error: { status: 404, code: "NOT_FOUND" } },
+      structuredContent: { error: { code: "NOT_FOUND" } },
     });
     expect((await callTool(actor, name, { ...args, guideId: guide.id, expectedRevision: 1 })).result).toMatchObject({
       isError: true,
-      structuredContent: { error: { status: 409, code: "REVISION_CONFLICT" } },
+      structuredContent: { error: { code: "CONFLICT", field: "expectedRevision" } },
     });
     expect(downloadImage).not.toHaveBeenCalled();
     expect(downloadAttachment).not.toHaveBeenCalled();
@@ -528,7 +589,7 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
 
     expect((await callTool(actor, name, { ...args, guideId: guide.id, expectedRevision: 1 })).result).toMatchObject({
       isError: true,
-      structuredContent: { error: { status: 409, code: "REVISION_CONFLICT" } },
+      structuredContent: { error: { code: "CONFLICT", field: "expectedRevision" } },
     });
     expect(name === "upload_image" ? uploadImageMock : uploadAttachmentMock).toHaveBeenCalledTimes(1);
     expect(await getGuideById(guide.id)).toMatchObject({ revision: 2, title: "上传期间保存的内容", coverImage: draft.coverImage, attachments: [] });
@@ -564,6 +625,6 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
   ])("rejects invalid or undeclared input for %s", async (name, input) => {
     const res = await callTool(actor, name as string, input);
     expect(res.result?.isError).toBe(true);
-    expect(res.result?.content[0]?.text).toContain("Input validation error");
+    expect(JSON.parse(res.result!.content[0].text!)).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR" } });
   });
 });

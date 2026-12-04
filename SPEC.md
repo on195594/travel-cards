@@ -55,12 +55,14 @@
 **`/mcp` 协议**
 
 - 使用官方 `@modelcontextprotocol/server`，支持 `2026-07-28` 协议；2025 版客户端（Gemini 网页／App 目前仍用旧握手）由 SDK 无状态回退服务，鉴权、scope 检查和限流与新协议相同。关闭订阅与 `listChanged`；新协议响应不用 SSE。
-- 应用层负责：开关、CORS 与 Origin、OAuth 挑战（401 无效令牌，403 权限不足附 step-up scope）、2 MiB 有界读取、拒绝 JSON-RPC 批量请求、进入工具前的 scope 检查、每令牌 120 次/分钟的进程内限流（429 + `Retry-After`；单容器部署，重启清零）和 `no-store`。
-- 写工具标 `readOnlyHint: false`、`destructiveHint: true`，可能抓取外部 URL 的工具（含 `create_guide`）标 `openWorldHint: true`。
+- 应用层负责：开关、CORS 与 Origin、OAuth 挑战（401 无效令牌，403 权限不足附 step-up scope）、8 MiB 有界读取（容纳 4 MiB 图片编码后的 JSON）、拒绝 JSON-RPC 批量请求、进入工具前的 scope 检查、每令牌 120 次/分钟的进程内限流（429 + `Retry-After`；单容器部署，重启清零）和 `no-store`。
+- 写工具标 `readOnlyHint: false`、`destructiveHint: true`，可能抓取外部 URL 的工具（含 `create_guide` 与 `update_guide`）标 `openWorldHint: true`。
 - 所有工具成功时，`content[0].text` 是完整载荷的 JSON，与 `structuredContent` 相同。写入结果的 `guide.publicUrl` 只在已发布时给出，草稿为 `null`。
-- `create_guide` 可用 `coverImageUrl`（公开 HTTPS）和 `coverImageAlt` 代替已有 `coverImage`；抓图需要 `image.upload`，发布仍需非空 alt 和 `guide.publish`。显式 slug 加 `upsertBySlug: true` 需要 `guide.update`，同 slug 时按创建输入覆盖内容，保留已发布状态并递增 revision；默认仍拒绝重复 slug。
+- `create_guide` 和 `update_guide` 均可用 `coverImageUrl`（公开 HTTPS）或 `coverImageBase64` 代替已有 `coverImage`；两种来源互斥，均需 `image.upload`。Base64 支持纯编码或 data URI，解码后不超过 4 MiB，仅 JPEG、PNG、WebP；可选 `coverImageMimeType` 必须与图片一致。下载、转码或上传失败不写攻略。`upload_image` 返回原图的 `url` 和含变体的 `coverImage`。
+- `update_guide` 携带 `expectedRevision`，按 id 或当前 slug 定位；带 id 时仍可修改未锁定的 slug。只替换显式提供的顶层字段，数组整项替换；`summary` 是 `excerpt` 的别名，不能同时提供。可单改 `coverImageAlt`；换图未指定 alt 时沿用已有描述。`publish: true` 可与修改一起原子发布，仍需非空 alt 及 `guide.publish`。
+- `create_guide` 显式 slug 加 `upsertBySlug: true` 需要 `guide.update`，同 slug 时按创建输入覆盖内容，保留已发布状态并递增 revision；默认仍拒绝重复 slug。
 - 无状态入口不要求 Session ID。携带未知 ID 返回 404 `SESSION_NOT_FOUND`，去掉该头即可重连；无效凭证优先返回 401 `invalid_token`。错误正文含 `error.code` 和 `error.message`。
-- 业务错误（409、404 等）原样返回，不自动重试。`list_guides` 支持 `q`、`limit`（1–100，默认 100）并返回 `hasMore`；写工具可选 `responseMode: "summary"`。
+- 工具入参或写入被拒绝时，`isError: true`，JSON 文本与 `structuredContent` 同为 `{ ok: false, error: { code, message, field? } }`。校验、不存在、封面处理失败、冲突分别为 `VALIDATION_ERROR`、`NOT_FOUND`、`IMAGE_UPLOAD_FAILED`、`CONFLICT`；具体字段使用 `itinerary[0].title` 形式。冲突后须重新读取，不自动重试。`list_guides` 支持 `q`、`limit`（1–100，默认 100）并返回 `hasMore`；写工具可选 `responseMode: "summary"`。
 
 ## 4. 功能范围
 
@@ -172,7 +174,7 @@ type AiResult<T> = { kind: "candidate"; data: T } | { kind: "clarification"; que
 ## 7. 安全
 
 - `.env*`（示例除外）不进 Git；凭证不进日志、浏览器 bundle 或提示词。
-- JSON 写请求在鉴权后限制为 2 MiB，有界流式读取。
+- JSON 写请求在鉴权后有界流式读取：`/mcp` 为 8 MiB，其余默认 2 MiB。
 - 上传：先按声明长度拒绝（图片 10 MiB + 64 KiB，附件 20 MiB + 64 KiB），解析后按实际大小再校验（图片、GPX/KML 10 MiB，PDF 20 MiB），并校验格式白名单与文件签名。图片只允许 JPEG/PNG/WebP。object key 由服务端生成；附件强制 `Content-Disposition: attachment`。
 - MCP 按 URL 下载：只接受不带凭证的 HTTPS；每跳重定向都重新校验主机及全部 DNS 地址并固定连接到校验过的地址；拒绝内网、回环、链路本地、保留地址；最多 5 跳、总期限 15 秒，受大小上限约束；上游失败直接报错，不重试。
 - Markdown 与结构化正文渲染时防脚本注入。

@@ -147,18 +147,28 @@ export async function getGuideById(id: string): Promise<Guide> {
   return findByIdOrThrow(id);
 }
 
+export async function getGuideBySlug(slug: string): Promise<Guide> {
+  const guide = await findGuideBySlug(slug);
+  if (!guide) throw new HttpError(404, "NOT_FOUND", "攻略不存在");
+  return guide;
+}
+
 export async function updateGuide(id: string, input: unknown): Promise<Guide> {
   const { expectedRevision, ...patch } = guidePatchSchema.parse(input);
   const current = await findByIdOrThrow(id);
   if (current.revision !== expectedRevision) return conflictOrMissing(id);
+  return patchGuide(current, patch);
+}
+
+export async function patchGuide(current: Guide, patch: Omit<output<typeof guidePatchSchema>, "expectedRevision">, publish = false): Promise<Guide> {
   const merged = guideDraftInputSchema.parse({
     ...contentOf(current),
     ...patch,
   });
-  return saveGuideUpdate(current, merged);
+  return saveGuideUpdate(current, merged, publish, patch);
 }
 
-async function saveGuideUpdate(current: Guide, merged: GuideDraftInput, publish = false): Promise<Guide> {
+async function saveGuideUpdate(current: Guide, merged: GuideDraftInput, publish = false, changes?: Partial<GuideDraftInput>): Promise<Guide> {
   const { id, revision } = current;
   if (merged.slug !== current.slug &&
     (current.status === "published" || (await guideSlugIsLocked(id)))) {
@@ -170,16 +180,16 @@ async function saveGuideUpdate(current: Guide, merged: GuideDraftInput, publish 
   }
   if (publish || current.status === "published") validatePublish(merged);
 
-  const setValues: Record<string, unknown> = { ...merged };
+  const setValues: Record<string, unknown> = { ...(changes ?? merged) };
   if (publish && current.status !== "published") {
     Object.assign(setValues, { status: "published", publishedAt: new Date(), slugLocked: true });
   }
   const unsetValues: Record<string, 1> = {};
-  if (!merged.slug) {
+  if ((!changes || "slug" in changes) && !merged.slug) {
     delete setValues.slug;
     unsetValues.slug = 1;
   }
-  if (!merged.coverImage) {
+  if ((!changes || "coverImage" in changes) && !merged.coverImage) {
     delete setValues.coverImage;
     unsetValues.coverImage = 1;
   }

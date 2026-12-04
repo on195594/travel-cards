@@ -181,7 +181,7 @@ for (const method of ["none", "client_secret_basic", "client_secret_post"]) {
     const conflict = await mcp("tools/call", { name: "update_guide", arguments: { id: guide.id, expectedRevision: 1, title: "Must not overwrite" } });
     assert.equal(conflict.response.status, 200);
     assert.equal(conflict.body.result.isError, true);
-    assert.equal(conflict.body.result.structuredContent.error.code, "REVISION_CONFLICT");
+    assert.equal(conflict.body.result.structuredContent.error.code, "CONFLICT");
 
     const read = await mcp("tools/call", { name: "get_guide", arguments: { id: guide.id } });
     assert.equal(read.body.result.structuredContent.guide.title, "Updated MCP synthetic");

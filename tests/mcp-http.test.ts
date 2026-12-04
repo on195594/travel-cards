@@ -400,7 +400,7 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
       resultType: "complete",
       isError: true,
       _meta: { "io.modelcontextprotocol/serverInfo": { name: "travel-cards" } },
-      structuredContent: { error: { status: 409, code: "REVISION_CONFLICT" } },
+      structuredContent: { error: { code: "CONFLICT", field: "expectedRevision" } },
     });
 
     const published = await call(g.accessToken, "publish_guide", { id: guide.id, expectedRevision: guide.revision });
@@ -411,7 +411,7 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     expect(direct.body.result.structuredContent.guide.status).toBe("published");
 
     const duplicate = await call(g.accessToken, "create_guide", { ...draft, publish: true });
-    expect(duplicate.body.result).toMatchObject({ isError: true, structuredContent: { error: { status: 409, code: "SLUG_CONFLICT" } } });
+    expect(duplicate.body.result).toMatchObject({ isError: true, structuredContent: { error: { code: "CONFLICT", field: "slug" } } });
   });
 
   it("filters read-only tools and returns minimal 403 step-up scopes, including compound write scopes", async () => {
@@ -441,8 +441,16 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     for (const [args, scope] of [
       [{ slug: draft.slug, upsertBySlug: true }, "guide.update"],
       [{ coverImageUrl: "https://example.test/photo.jpg" }, "image.upload"],
+      [{ coverImageBase64: "abc" }, "image.upload"],
     ] as const) {
       const denied = await call(creator.accessToken, "create_guide", args);
+      expect(denied.response.status).toBe(403);
+      expect(denied.response.headers.get("www-authenticate")).toContain(scope);
+    }
+
+    const editor = await grant(["guide.read", "guide.update"]);
+    for (const [fields, scope] of [[{ coverImageBase64: "abc" }, "image.upload"], [{ publish: true }, "guide.publish"]] as const) {
+      const denied = await call(editor.accessToken, "update_guide", { slug: draft.slug, expectedRevision: 1, ...fields });
       expect(denied.response.status).toBe(403);
       expect(denied.response.headers.get("www-authenticate")).toContain(scope);
     }
@@ -487,10 +495,10 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     const invalid = await call(g.accessToken, "create_guide", { ...draft, role: "admin" });
     expect(invalid.response.status).toBe(200);
     expect(invalid.body.result.isError).toBe(true);
-    expect(invalid.body.result.content[0].text).toContain("Input validation error");
+    expect(JSON.parse(invalid.body.result.content[0].text)).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR" } });
 
     const missing = await call(g.accessToken, "get_guide", { id: "a".repeat(24) });
-    expect(missing.body.result).toMatchObject({ isError: true, structuredContent: { error: { status: 404, code: "NOT_FOUND" } } });
+    expect(missing.body.result).toMatchObject({ isError: true, structuredContent: { error: { code: "NOT_FOUND" } } });
 
     expect(await ownedDb().collection("guides").countDocuments({ slug: /^mcp-http-/ })).toBe(0);
     for (const body of [[rpc("server/discover")], { ...rpc("server/discover"), role: "admin" }]) {
@@ -522,7 +530,7 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     expect(malformed.status).toBe(400);
     expect((await malformed.json()).error.code).toBe(-32700);
 
-    const tooLarge = await POST(request(g.accessToken, { padding: "x".repeat(2 * 1024 * 1024) }));
+    const tooLarge = await POST(request(g.accessToken, { padding: "x".repeat(8 * 1024 * 1024) }));
     expect(tooLarge.status).toBe(413);
     expect(await ownedDb().collection("guides").countDocuments({ slug: /^mcp-http-/ })).toBe(0);
   });
