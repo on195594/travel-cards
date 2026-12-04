@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 生产：<https://travel.keyi.win>，运行 `362bad3`（2026-12-02 精简发布链路与构建缓存），OAuth 启用。回退：`npm run deploy -- 6aca942 --skip-tests`，本机保留旧镜像 `travel-cards:git-<提交>`。
+- 生产：<https://travel.keyi.win>，运行 `0774d2c`（2026-12-04 暖岩图志界面改版），OAuth 启用。回退：`npm run deploy -- 362bad3 --skip-tests`，本机保留旧镜像 `travel-cards:git-<提交>`。
 - 已实现：攻略 CRUD、发布与撤回，R2 封面和附件，应用内 Gemini 候选助手，`/mcp` 七个工具，以及 OAuth 管理员同意与撤销。
 - 待做：在 `2026-07-28` 协议下复验 Gemini 网页／手机端；非敏感配置后台。
 
