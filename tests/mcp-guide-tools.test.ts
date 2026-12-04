@@ -109,6 +109,15 @@ async function callTool(currentActor: ApiActor, name: string, args?: unknown) {
   };
 }
 
+function textPayload(response: Awaited<ReturnType<typeof callTool>>) {
+  expect(response.result?.isError).toBe(false);
+  const block = response.result!.content[0];
+  expect(block.type).toBe("text");
+  const payload = JSON.parse(block.text!);
+  expect(payload).toEqual(response.result!.structuredContent);
+  return payload;
+}
+
 async function create(publish = false) {
   const output = await callTool(actor, "create_guide", { ...draft, publish });
   expect(output.status).toBe(200);
@@ -154,7 +163,7 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
       const annotations = tool.annotations as { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean };
       expect(annotations.readOnlyHint).toBe(["list_guides", "get_guide"].includes(tool.name as string));
       expect(annotations.destructiveHint).toBe(!annotations.readOnlyHint);
-      expect(annotations.openWorldHint).toBe(["upload_image", "upload_attachment"].includes(tool.name as string));
+      expect(annotations.openWorldHint).toBe(["create_guide", "upload_image", "upload_attachment"].includes(tool.name as string));
     }
   });
 
@@ -164,16 +173,18 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
     expect(guide.status).toBe("draft");
 
     const listed = await callTool(actor, "list_guides", { q: "西湖" });
-    expect(listed.result!.structuredContent!.guides).toEqual(expect.arrayContaining([expect.objectContaining({ id: guide.id })]));
+    expect(textPayload(listed).guides).toEqual([expect.objectContaining({
+      id: guide.id, slug: draft.slug, title: draft.title, status: "draft", revision: 1, updatedAt: guide.updatedAt,
+    })]);
 
     const read = await callTool(actor, "get_guide", { id: guide.id });
     expect(read.result!.structuredContent!.guide).toMatchObject({ sources: draft.sources, revision: 1 });
 
     const changed = await callTool(actor, "update_guide", { id: guide.id, expectedRevision: 1, excerpt: "更新后的行程" });
-    expect(changed.result!.structuredContent!.guide).toMatchObject({ revision: 2 });
+    expect(textPayload(changed).guide).toMatchObject({ id: guide.id, slug: draft.slug, status: "draft", revision: 2, publicUrl: null });
 
     const published = await callTool(actor, "publish_guide", { id: guide.id, expectedRevision: 2 });
-    expect(published.result!.structuredContent!.guide).toMatchObject({ status: "published", revision: 3 });
+    expect(textPayload(published).guide).toMatchObject({ id: guide.id, slug: draft.slug, status: "published", revision: 3, publicUrl: `${origin}/guides/${draft.slug}` });
     expect(audit).toHaveBeenLastCalledWith("admin_action", expect.objectContaining({
       authKind: "restricted-ai",
       actorLabel: expect.stringMatching(/^mcp-grant:[a-f\d]{24}$/),
@@ -324,25 +335,49 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
 
   it("rejects every unapproved tool without changing data", async () => {
     const guide = await create(true);
+    const before = await getGuideById(guide.id);
     for (const name of ["delete_guide", "unpublish_guide", "manage_config", "generate_guide", "__proto__"]) {
       const res = await callTool(actor, name, { id: guide.id, expectedRevision: 1 });
       expect(res.error?.code).toBe(-32602);
-      expect(await getGuideById(guide.id)).toEqual(guide);
+      expect(await getGuideById(guide.id)).toEqual(before);
     }
   });
 
+  it("publishes in one call with a cover fetched from a public URL", async () => {
+    const source = "https://images.example.test/source.png";
+    const asset = { objectKey: "guides/saved.png", publicUrl: "https://images.example.test/saved.png" };
+    const uploaded = { ...asset, variants: [{ ...asset, width: 1, height: 1 }] };
+    vi.spyOn(imageFetch, "fetchImageFromUrl").mockResolvedValue({ bytes: Buffer.from(validPngBase64, "base64"), mime: "image/png" });
+    uploadImageMock.mockResolvedValue(uploaded);
+    const res = await callTool(actor, "create_guide", {
+      ...draft, coverImage: undefined, coverImageUrl: source, coverImageAlt: "日出", publish: true,
+    });
+    expect(textPayload(res).guide).toMatchObject({
+      id: expect.stringMatching(/^[a-f0-9]{24}$/), slug: draft.slug, status: "published", revision: 1,
+      publicUrl: `${origin}/guides/${draft.slug}`, coverImage: { ...uploaded, alt: "日出" },
+    });
+  });
+
+  it("replaces the same slug and publishes the update in a single revision", async () => {
+    const args = { ...draft, upsertBySlug: true };
+    const first = textPayload(await callTool(actor, "create_guide", args)).guide;
+    const second = textPayload(await callTool(actor, "create_guide", { ...args, title: "新版", publish: true })).guide;
+    expect(second).toMatchObject({ id: first.id, slug: draft.slug, title: "新版", revision: first.revision + 1, status: "published" });
+    expect(textPayload(await callTool(actor, "list_guides", { q: draft.slug })).guides).toHaveLength(1);
+  });
+
   it("uploads an image and optionally sets it on a guide", async () => {
-    uploadImageMock.mockResolvedValue({ objectKey: "guides/new-cover.png", publicUrl: "https://images.example.test/new-cover.png" });
+    const variants = [{ objectKey: "guides/new-cover-480w.webp", publicUrl: "https://images.example.test/new-cover-480w.webp", width: 480, height: 320 }];
+    uploadImageMock.mockResolvedValue({ objectKey: "guides/new-cover.png", publicUrl: "https://images.example.test/new-cover.png", variants });
     const standalone = await callTool(actor, "upload_image", { data: validPngBase64, alt: "西湖日出" });
-    expect(standalone.result!.structuredContent!.coverImage).toEqual({
+    expect(textPayload(standalone).coverImage).toEqual({
+      variants,
       objectKey: "guides/new-cover.png",
       publicUrl: "https://images.example.test/new-cover.png",
       alt: "西湖日出",
     });
 
     const guide = await create();
-    const variants = [{ objectKey: "guides/new-cover-480w.webp", publicUrl: "https://images.example.test/new-cover-480w.webp", width: 480, height: 320 }];
-    uploadImageMock.mockResolvedValue({ objectKey: "guides/new-cover.png", publicUrl: "https://images.example.test/new-cover.png", variants });
     const updated = await callTool(actor, "upload_image", {
       data: `data:image/png;base64,${validPngBase64}`,
       alt: "西湖黄昏",
@@ -521,6 +556,9 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
     ["list_guides", { limit: 101 }],
     ["list_guides", { limit: "5" }],
     ["create_guide", { ...draft, responseMode: "minimal" }],
+    ["create_guide", { ...draft, coverImageUrl: "https://example.test/photo.jpg" }],
+    ["create_guide", { ...draft, coverImageAlt: "冲突" }],
+    ["create_guide", { coverImageUrl: "http://example.test/photo.jpg" }],
     ["update_guide", { id: "a".repeat(24), expectedRevision: 1, status: "draft" }],
     ["publish_guide", { id: "a".repeat(24), expectedRevision: 0 }],
   ])("rejects invalid or undeclared input for %s", async (name, input) => {

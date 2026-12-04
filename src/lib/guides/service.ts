@@ -1,3 +1,4 @@
+import type { output } from "zod";
 import { revalidateTag } from "next/cache";
 import { HttpError } from "@/lib/http";
 import {
@@ -15,6 +16,7 @@ import {
   deleteGuideRecord,
   findAdminGuideSummaries,
   findGuideById,
+  findGuideBySlug,
   findPublishedGuideSummaries,
   guideExists,
   guideSlugIsLocked,
@@ -106,9 +108,18 @@ function validatePublish(
 }
 
 export async function createGuide(input: unknown): Promise<Guide> {
-  const values = guideCreateInputSchema.parse(input);
-  const shouldPublish =
-    values.publish === true || values.status === "published";
+  return saveGuideFromCreateInput(guideCreateInputSchema.parse(input));
+}
+
+export async function saveGuideFromCreateInput(
+  { publish, status, ...values }: output<typeof guideCreateInputSchema>,
+  upsertBySlug = false,
+): Promise<Guide> {
+  const shouldPublish = publish === true || status === "published";
+  if (upsertBySlug && values.slug) {
+    const current = await findGuideBySlug(values.slug);
+    if (current) return saveGuideUpdate(current, values, shouldPublish);
+  }
   if (shouldPublish) validatePublish(values);
   const now = new Date();
   return written(await insertGuide({
@@ -144,6 +155,11 @@ export async function updateGuide(id: string, input: unknown): Promise<Guide> {
     ...contentOf(current),
     ...patch,
   });
+  return saveGuideUpdate(current, merged);
+}
+
+async function saveGuideUpdate(current: Guide, merged: GuideDraftInput, publish = false): Promise<Guide> {
+  const { id, revision } = current;
   if (merged.slug !== current.slug &&
     (current.status === "published" || (await guideSlugIsLocked(id)))) {
     throw new HttpError(
@@ -152,9 +168,12 @@ export async function updateGuide(id: string, input: unknown): Promise<Guide> {
       "已发布攻略的 slug 不可修改"
     );
   }
-  if (current.status === "published") validatePublish(merged);
+  if (publish || current.status === "published") validatePublish(merged);
 
   const setValues: Record<string, unknown> = { ...merged };
+  if (publish && current.status !== "published") {
+    Object.assign(setValues, { status: "published", publishedAt: new Date(), slugLocked: true });
+  }
   const unsetValues: Record<string, 1> = {};
   if (!merged.slug) {
     delete setValues.slug;
@@ -165,7 +184,7 @@ export async function updateGuide(id: string, input: unknown): Promise<Guide> {
     unsetValues.coverImage = 1;
   }
   return written(
-    (await updateGuideRecord(id, expectedRevision, setValues, unsetValues)) ??
+    (await updateGuideRecord(id, revision, setValues, unsetValues)) ??
     (await conflictOrMissing(id))
   );
 }

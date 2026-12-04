@@ -163,6 +163,12 @@ export async function findGuideById(id: string): Promise<Guide | null> {
   return record ? serialized(record as Record<string, unknown>) : null;
 }
 
+export async function findGuideBySlug(slug: string): Promise<Guide | null> {
+  await ready();
+  const record = await GuideModel.findOne({ slug }).lean();
+  return record ? serialized(record as Record<string, unknown>) : null;
+}
+
 export async function findPublishedGuideBySlug(slug: string): Promise<Guide | null> {
   await ready();
   const record = await GuideModel.findOne({ slug, status: "published" }).lean();

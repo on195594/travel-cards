@@ -39,7 +39,7 @@ function authChallenge(status: 401 | 403, scopes: readonly AiGuideScope[] = AI_G
   const origin = new URL(getMcpResource()).origin;
   const error = status === 401 ? "invalid_token" : "insufficient_scope";
   return Response.json(
-    { error },
+    { error: { code: error, message: status === 401 ? "A valid OAuth access token is required" : "The access token lacks the required scopes" } },
     {
       status,
       headers: {
@@ -80,12 +80,26 @@ function acceptsJson(accept: string | null): boolean {
   return quality > 0;
 }
 
-async function authenticate(request: Request) {
+async function authenticate(request: Request, cors: Record<string, string>) {
   const origin = request.headers.get("origin");
   if (origin !== null && !mcpAllowedOrigins().includes(origin)) {
-    throw new HttpError(403, "CROSS_ORIGIN", "拒绝跨来源 MCP 请求");
+    return jsonRpcError(null, -32600, "Forbidden Origin", 403, cors);
   }
-  return authenticateMcpOAuthAccessToken(request.headers.get("authorization"));
+  try {
+    const actor = await authenticateMcpOAuthAccessToken(request.headers.get("authorization"));
+    // Stateless transports never issue a session ID. An absent header is valid.
+    if (request.headers.has("mcp-session-id")) {
+      return Response.json(
+        { error: { code: "SESSION_NOT_FOUND", message: "Unknown MCP session; reconnect without Mcp-Session-Id" } },
+        { status: 404, headers: { ...baseHeaders, ...cors } },
+      );
+    }
+    return actor;
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) return authChallenge(401, AI_GUIDE_SCOPES, cors);
+    console.error("MCP authentication failed", error instanceof Error ? error.name : "UnknownError");
+    return jsonRpcError(null, -32603, "Internal error", 500, cors);
+  }
 }
 
 const mcpHandler = createMcpHandler(
@@ -158,15 +172,8 @@ export async function POST(request: Request) {
   if (disabled) return disabled;
   const cors = mcpCorsHeaders(request);
 
-  let actor: Extract<ApiActor, { authKind: "restricted-ai" }>;
-  try {
-    actor = await authenticate(request);
-  } catch (error) {
-    if (error instanceof HttpError && error.status === 401) return authChallenge(401, AI_GUIDE_SCOPES, cors);
-    if (error instanceof HttpError && error.code === "CROSS_ORIGIN") return jsonRpcError(null, -32600, "Forbidden Origin", 403, cors);
-    console.error("MCP authentication failed", error instanceof Error ? error.name : "UnknownError");
-    return jsonRpcError(null, -32603, "Internal error", 500, cors);
-  }
+  const actor = await authenticate(request, cors);
+  if (actor instanceof Response) return actor;
 
   if (!acceptsJson(request.headers.get("accept"))) {
     return jsonRpcError(null, -32600, "JSON responses must be accepted", 406, cors);
@@ -216,14 +223,9 @@ async function unsupportedMethod(request: Request) {
     }
     return new Response(null, { status: 204, headers: { ...baseHeaders, ...cors, Allow: "POST, OPTIONS" } });
   }
-  try {
-    await authenticate(request);
-    return new Response(null, { status: 405, headers: { ...baseHeaders, ...cors, Allow: "POST" } });
-  } catch (error) {
-    if (error instanceof HttpError && error.status === 401) return authChallenge(401, AI_GUIDE_SCOPES, cors);
-    if (error instanceof HttpError && error.code === "CROSS_ORIGIN") return jsonRpcError(null, -32600, "Forbidden Origin", 403, {});
-    return jsonRpcError(null, -32603, "Internal error", 500, cors);
-  }
+  const actor = await authenticate(request, cors);
+  if (actor instanceof Response) return actor;
+  return new Response(null, { status: 405, headers: { ...baseHeaders, ...cors, Allow: "POST" } });
 }
 
 export const GET = unsupportedMethod;

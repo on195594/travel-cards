@@ -3,7 +3,7 @@ import type { CallToolResult, McpServer, StandardSchemaWithJSON } from "@modelco
 import { z } from "zod";
 import { logAdminAction } from "@/lib/admin";
 import { assertCapability, hasCapability, type AiGuideScope, type ApiActor } from "@/lib/capabilities";
-import { createGuide, getGuideById, listAdminGuides, publishGuide, updateGuide } from "@/lib/guides/service";
+import { getGuideById, listAdminGuides, publishGuide, saveGuideFromCreateInput, updateGuide } from "@/lib/guides/service";
 import {
   expectedRevisionSchema,
   guideCreateInputSchema,
@@ -13,6 +13,7 @@ import {
   type Guide,
   type GuideAttachment,
 } from "@/lib/guides/schema";
+import { getSiteOrigin } from "@/lib/env";
 import { HttpError } from "@/lib/http";
 import { MAX_ATTACHMENT_BYTES, uploadAttachment, validateAttachment, type AttachmentType } from "@/lib/storage/attachments";
 import { fetchAttachmentFromUrl } from "@/lib/storage/fetch-attachment";
@@ -43,6 +44,11 @@ function parseImageData(data: string): { bytes: Uint8Array; mime: "image/jpeg" |
   return { bytes, mime: detected };
 }
 
+async function uploadCover(source: { url?: string; data?: string }, alt: string) {
+  const { bytes, mime } = source.url ? await fetchImageFromUrl(source.url) : parseImageData(source.data!);
+  return { ...await uploadImage(bytes, mime), alt };
+}
+
 function parseAttachmentData(data: string, type: AttachmentType, name: string): { bytes: Uint8Array } {
   let base64 = data.trim();
   const dataUriMatch = base64.match(/^data:[^;]+;base64,([\s\S]+)$/);
@@ -60,7 +66,14 @@ const responseMode = z.enum(["full", "summary"]).optional().describe("Prefer sum
 const inputs = {
   list_guides: z.object({ q: z.string().trim().max(MAX_SEARCH_QUERY_LENGTH).optional(), limit: z.number().int().min(1).max(100).optional() }).strict(),
   get_guide: z.object({ id }).strict(),
-  create_guide: guideCreateInputSchema.safeExtend({ responseMode }).strict(),
+  create_guide: guideCreateInputSchema.safeExtend({
+    responseMode,
+    upsertBySlug: z.boolean().default(false).describe("With an explicit slug, replace the matching guide (requires guide.update) instead of creating a duplicate."),
+    coverImageUrl: z.url({ protocol: /^https$/ }).max(2048).optional(),
+    coverImageAlt: z.string().trim().min(1).max(500).optional(),
+  }).strict()
+    .refine((v) => !v.coverImage || (!v.coverImageUrl && !v.coverImageAlt), { message: "coverImage 不能与 coverImageUrl 或 coverImageAlt 同时提供" })
+    .refine((v) => !v.coverImageAlt || v.coverImageUrl, { message: "提供 coverImageAlt 时必须提供 coverImageUrl" }),
   update_guide: guidePatchSchema.extend({ id, responseMode }).strict(),
   publish_guide: expectedRevisionSchema.extend({ id, responseMode }).strict(),
   upload_image: z.object({
@@ -94,7 +107,11 @@ const inputs = {
 type ToolName = keyof typeof inputs;
 
 function guideResult(guide: Guide, mode: "full" | "summary" | undefined) {
-  return mode === "summary" ? toGuideSummary(guide) : guide;
+  return {
+    ...(mode === "summary" ? toGuideSummary(guide) : guide),
+    slug: guide.slug ?? null,
+    publicUrl: guide.status === "published" ? `${getSiteOrigin()}/guides/${guide.slug}` : null,
+  };
 }
 
 async function uploadTarget(actor: ApiActor, guideId?: string, expectedRevision?: number) {
@@ -109,7 +126,7 @@ async function uploadTarget(actor: ApiActor, guideId?: string, expectedRevision?
 }
 
 function ok(data: Record<string, unknown>): CallToolResult {
-  return { content: [], structuredContent: data, isError: false };
+  return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false };
 }
 
 function toolFailure(error: unknown): CallToolResult {
@@ -177,7 +194,7 @@ function defineTool<N extends ToolName>(
             readOnlyHint: readOnly,
             destructiveHint: !readOnly,
             idempotentHint: readOnly,
-            openWorldHint: name === "upload_image" || name === "upload_attachment",
+            openWorldHint: name === "create_guide" || name === "upload_image" || name === "upload_attachment",
           },
         },
         (args: unknown) => runTool(async () => {
@@ -197,7 +214,7 @@ const tools: readonly ToolEntry[] = [
     "List travel guide summaries, including drafts. Filter by q and choose limit (1-100, default 100) to bound the result. hasMore indicates additional matches; narrow q if true. Results include id and revision for subsequent writes; use get_guide only when full content is needed.",
     async (_actor, { q, limit = 100 }) => {
       const guides = await listAdminGuides({ q, limit: limit + 1 });
-      return { guides: guides.slice(0, limit), hasMore: guides.length > limit };
+      return { guides: guides.slice(0, limit).map((guide) => ({ ...guide, slug: guide.slug ?? null })), hasMore: guides.length > limit };
     },
   ),
   defineTool(
@@ -211,11 +228,17 @@ const tools: readonly ToolEntry[] = [
     "create_guide",
     "guide.create",
     false,
-    "Create a travel guide. When publication is intended, use publish:true to create and publish in one call (requires guide.publish); status:published also works. The result includes the saved guide and revision, so no confirmation read is needed. Sources are client-supplied references, not verified Gemini grounding. This creates content; never retry blindly after an ambiguous failure. Respect the client's confirmation.",
-    async (actor, { responseMode: mode, ...values }) => {
+    "Create a travel guide. When publication is intended, use publish:true to create and publish in one call (requires guide.publish); status:published also works. Supply coverImageUrl (public HTTPS) and coverImageAlt to upload the cover in the same call (requires image.upload), or pass a stored coverImage. The result includes the saved guide and revision, so no confirmation read is needed. Sources are client-supplied references, not verified Gemini grounding. This creates content; never retry blindly after an ambiguous failure. Respect the client's confirmation.",
+    async (actor, { responseMode: mode, coverImageUrl, coverImageAlt, upsertBySlug, ...values }) => {
       if (values.publish === true || values.status === "published") assertCapability(actor, "guide.publish");
-      const guide = await createGuide(values);
-      logAdminAction(actor, "guide.create", guide.id, null, guide.revision);
+      if (upsertBySlug && values.slug) assertCapability(actor, "guide.update");
+      if (coverImageUrl) {
+        assertCapability(actor, "image.upload");
+        values.coverImage = await uploadCover({ url: coverImageUrl }, coverImageAlt ?? "");
+      }
+      const guide = await saveGuideFromCreateInput(values, upsertBySlug);
+      const created = guide.revision === 1;
+      logAdminAction(actor, created ? "guide.create" : "guide.update", guide.id, created ? null : guide.revision - 1, guide.revision);
       return { guide: guideResult(guide, mode) };
     },
   ),
@@ -248,9 +271,7 @@ const tools: readonly ToolEntry[] = [
     "Upload a travel guide cover image from a public HTTPS URL or Base64 data (JPEG, PNG, WebP; at most 40 megapixels). Prefer URL to avoid transferring image data through the model. URL images can be up to 10 MiB; Base64 must fit in the 2 MiB total JSON request (less than 1.5 MiB of raw image data). Pass the complete returned coverImage, including variants, to create_guide. To replace a cover, supply guideId (24-character hex ID) and expectedRevision: this uploads and updates in one call (requires guide.update), returning the saved guide and new revision. Do not repeat the cover update after success. On 409, reread and resolve; never retry blindly after an ambiguous failure. Respect the client's confirmation.",
     async (actor, parsed) => {
       await uploadTarget(actor, parsed.guideId, parsed.expectedRevision);
-      const { bytes, mime } = parsed.url ? await fetchImageFromUrl(parsed.url) : parseImageData(parsed.data!);
-      const uploaded = await uploadImage(bytes, mime);
-      const coverImage = { ...uploaded, alt: parsed.alt };
+      const coverImage = await uploadCover(parsed, parsed.alt);
       if (parsed.guideId) {
         const guide = await updateGuide(parsed.guideId, { expectedRevision: parsed.expectedRevision!, coverImage });
         logAdminAction(actor, "guide.update", guide.id, guide.revision - 1, guide.revision);
@@ -309,6 +330,8 @@ export function guideToolScopes(name: string, input: unknown): AiGuideScope[] | 
     if (name === "create_guide" && (("publish" in input && input.publish === true) || ("status" in input && input.status === "published"))) {
       scopes.push("guide.publish");
     }
+    if (name === "create_guide" && "upsertBySlug" in input && input.upsertBySlug === true && "slug" in input && input.slug) scopes.push("guide.update");
+    if (name === "create_guide" && "coverImageUrl" in input && input.coverImageUrl) scopes.push("image.upload");
     if ((name === "upload_image" || name === "upload_attachment") && "guideId" in input && Boolean((input as Record<string, unknown>).guideId)) {
       scopes.push("guide.update");
     }

@@ -166,12 +166,21 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
       const req = request(value, rpc("tools/call", { name: "create_guide", arguments: draft }), { Cookie: "authjs.session-token=fake-cookie" });
       const res = await POST(req);
       expect(res.status).toBe(401);
+      expect(await res.json()).toMatchObject({ error: { code: "invalid_token", message: expect.stringMatching(/\S/) } });
       expect(req.bodyUsed).toBe(false);
       expect(res.headers.get("www-authenticate")).toContain(origin + "/.well-known/oauth-protected-resource/mcp");
       expect(res.headers.get("www-authenticate")).toContain("guide.publish");
       expect(res.headers.get("cache-control")).toContain("no-store");
     }
     expect(fakeAuth).not.toHaveBeenCalled();
+  });
+
+  it("lets a client reconnect without its stale session ID", async () => {
+    const reader = await grant(["guide.read"]);
+    const stale = await POST(request(reader.accessToken, rpc("tools/list"), { "Mcp-Session-Id": "expired" }));
+    expect(stale.status).toBe(404);
+    expect(await stale.json()).toMatchObject({ error: { code: "SESSION_NOT_FOUND", message: expect.stringMatching(/\S/) } });
+    expect((await POST(request(reader.accessToken, rpc("tools/list")))).status).toBe(200);
   });
 
   it("rejects bare internal, cross-resource, revoked, expired and unapproved grants", async () => {
@@ -428,6 +437,15 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
       expect(deniedPublish.response.headers.get("www-authenticate")).toContain('scope="guide.read guide.create guide.publish"');
     }
     expect(await ownedDb().collection("guides").countDocuments({ slug: draft.slug })).toBe(0);
+
+    for (const [args, scope] of [
+      [{ slug: draft.slug, upsertBySlug: true }, "guide.update"],
+      [{ coverImageUrl: "https://example.test/photo.jpg" }, "image.upload"],
+    ] as const) {
+      const denied = await call(creator.accessToken, "create_guide", args);
+      expect(denied.response.status).toBe(403);
+      expect(denied.response.headers.get("www-authenticate")).toContain(scope);
+    }
 
     const uploader = await grant(["guide.read", "image.upload", "attachment.upload"]);
     const deniedCoverUpdate = await call(uploader.accessToken, "upload_image", {
