@@ -6,7 +6,7 @@
 
 - 生产：<https://travel.keyi.win>，运行 `73ac443`（2026-12-04 公开页数据缓存、进程内 MCP 限流、拆分编辑器与样式），OAuth 启用。回退：`npm run deploy -- 55ffd4d --skip-tests`，本机保留旧镜像 `travel-cards:git-<提交>`。
 - 已实现：攻略 CRUD、发布与撤回，R2 封面和附件，应用内 Gemini 候选助手，`/mcp` 七个工具，以及 OAuth 管理员同意与撤销。
-- 待做：在 `2026-07-28` 协议下复验 Gemini 网页／手机端。
+- 待做：在 Gemini 网页／手机端复验 `/mcp`（Gemini 仍用 2025 版握手，由无状态回退服务）。
 
 文档：[SPEC](./SPEC.md)（契约）、[PRODUCT](./PRODUCT.md)、[AGENTS](./AGENTS.md)、[docs 导航](./docs/README.md)（含源码目录）。
 
@@ -29,7 +29,7 @@ printf '%s' '你的管理员密码' | node scripts/hash-admin-password.mjs
 ## 接口
 
 - `/api/*`：REST 与 OAuth 端点。
-- `/mcp`：正式 MCP 入口，只支持 `2026-07-28` 协议，见 SPEC 3.3。
+- `/mcp`：正式 MCP 入口，支持 `2026-07-28` 协议并无状态兼容 2025 版客户端，见 SPEC 3.3。
 
 ## 部署
 

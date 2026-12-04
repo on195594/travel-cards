@@ -65,6 +65,21 @@ function request(accessToken: string | null, message: unknown, extraHeaders: Rec
   });
 }
 
+function legacy(accessToken: string, method: string, params: Record<string, unknown> = {}, id = 1, extraHeaders: Record<string, string> = {}) {
+  const req = request(accessToken, { jsonrpc: "2.0", id, method, params }, extraHeaders);
+  if (!("MCP-Protocol-Version" in extraHeaders)) req.headers.delete("MCP-Protocol-Version");
+  req.headers.delete("Mcp-Method");
+  req.headers.delete("Mcp-Name");
+  return req;
+}
+
+// The 2025 stateless transport answers over SSE; take the single data event.
+async function legacyBody(response: Response) {
+  const text = await response.text();
+  const data = text.split("\n").find((line) => line.startsWith("data: "));
+  return JSON.parse(data ? data.slice(6) : text);
+}
+
 function rpc(method: string, params: Record<string, unknown> = {}, id: string | number = 1) {
   return { jsonrpc: "2.0", id, method, params: { _meta: meta, ...params } };
 }
@@ -100,7 +115,7 @@ afterAll(async () => {
 });
 
 describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAuth clients)", () => {
-  it("keeps CORS and readable error headers for modern failures, rate limits, and rejected legacy handshakes", async () => {
+  it("keeps CORS and readable error headers for modern failures, rate limits, and legacy handshakes", async () => {
     const gemini = "https://gemini.google.com";
     async function postGemini(req: Request) {
       const response = await POST(req);
@@ -121,17 +136,9 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     expect(unknown.status).toBe(200);
     expect((await unknown.json()).error.code).toBe(-32602);
 
-    const legacyInit = request(reader.accessToken, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: { protocolVersion: "2025-11-25", capabilities: {} },
-    }, { Origin: gemini });
-    legacyInit.headers.delete("MCP-Protocol-Version");
-    legacyInit.headers.delete("Mcp-Method");
-    const legacyRejected = await postGemini(legacyInit);
-    expect(legacyRejected.status).toBe(400);
-    expect((await legacyRejected.json()).error.code).toBe(-32022);
+    const legacyInit = await postGemini(legacy(reader.accessToken, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "gemini", version: "1" } }, 1, { Origin: gemini }));
+    expect(legacyInit.status).toBe(200);
+    expect((await legacyBody(legacyInit)).result.protocolVersion).toBe("2025-11-25");
 
     const writer = await grant();
     const now = Date.now();
@@ -292,42 +299,25 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     expect(await ownedDb().collection("guides").countDocuments({ slug: /^mcp-http-/ })).toBe(0);
   });
 
-  it("strictly rejects legacy handshakes, unsupported versions, and drops notifications without writes", async () => {
+  it("serves stateless 2025 clients through the same scope checks, rejects unknown modern versions, and drops notifications", async () => {
+    const reader = await grant(["guide.read"]);
+    const init = await POST(legacy(reader.accessToken, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "gemini", version: "1" } }));
+    expect(init.status).toBe(200);
+    expect((await legacyBody(init)).result).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: {} } });
+
+    const listed = await POST(legacy(reader.accessToken, "tools/list", {}, 2, { "MCP-Protocol-Version": "2025-06-18" }));
+    expect(listed.status).toBe(200);
+    expect((await legacyBody(listed)).result.tools.map((tool: { name: string }) => tool.name)).toContain("list_guides");
+
+    const read = await POST(legacy(reader.accessToken, "tools/call", { name: "list_guides", arguments: {} }, 3));
+    expect(read.status).toBe(200);
+    expect((await legacyBody(read)).result.isError).not.toBe(true);
+
+    const write = await POST(legacy(reader.accessToken, "tools/call", { name: "create_guide", arguments: draft }, 4));
+    expect(write.status).toBe(403);
+    expect(write.headers.get("www-authenticate")).toContain('scope="guide.read guide.create"');
+
     const g = await grant();
-    const legacyRequests: Request[] = [];
-
-    const init = request(g.accessToken, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {} } });
-    init.headers.delete("MCP-Protocol-Version");
-    init.headers.delete("Mcp-Method");
-    legacyRequests.push(init);
-
-    const ping = request(g.accessToken, { jsonrpc: "2.0", id: 2, method: "ping", params: {} });
-    ping.headers.delete("MCP-Protocol-Version");
-    ping.headers.delete("Mcp-Method");
-    legacyRequests.push(ping);
-
-    const legacyList = request(g.accessToken, { jsonrpc: "2.0", id: 3, method: "tools/list", params: {} });
-    legacyList.headers.delete("MCP-Protocol-Version");
-    legacyList.headers.delete("Mcp-Method");
-    legacyRequests.push(legacyList);
-
-    const legacyWrite = request(g.accessToken, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "create_guide", arguments: draft } });
-    legacyWrite.headers.delete("MCP-Protocol-Version");
-    legacyWrite.headers.delete("Mcp-Method");
-    legacyWrite.headers.delete("Mcp-Name");
-    legacyRequests.push(legacyWrite);
-
-    const stdVerCall = request(g.accessToken, { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "create_guide", arguments: draft } }, { "MCP-Protocol-Version": "2025-11-25" });
-    stdVerCall.headers.delete("Mcp-Method");
-    stdVerCall.headers.delete("Mcp-Name");
-    legacyRequests.push(stdVerCall);
-
-    for (const req of legacyRequests) {
-      const res = await POST(req);
-      expect(res.status).toBe(400);
-      expect((await res.json()).error).toMatchObject({ code: -32022, data: { supported: [version] } });
-    }
-
     for (const requested of ["2025-11-25", "2099-01-01"]) {
       const params = { _meta: { ...meta, "io.modelcontextprotocol/protocolVersion": requested } };
       const res = await POST(request(g.accessToken, rpc("server/discover", params), { "MCP-Protocol-Version": requested }));

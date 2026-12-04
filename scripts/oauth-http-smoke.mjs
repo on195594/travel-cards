@@ -143,13 +143,14 @@ for (const method of ["none", "client_secret_basic", "client_secret_post"]) {
 
     const legacyHeaders = { ...mcpHeaders };
     delete legacyHeaders["MCP-Protocol-Version"];
-    const rejectedLegacy = await send("/mcp", {
+    const legacyInit = await send("/mcp", {
       method: "POST",
       headers: legacyHeaders,
       body: JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "legacy-client", version: "1" } } }),
     });
-    assert.equal(rejectedLegacy.status, 400);
-    assert.equal((await rejectedLegacy.json()).error.code, -32022);
+    assert.equal(legacyInit.status, 200);
+    const legacyEvent = (await legacyInit.text()).split("\n").find((line) => line.startsWith("data: "));
+    assert.equal(JSON.parse(legacyEvent.slice(6)).result.protocolVersion, "2025-11-25");
 
     const disallowedOrigin = await send("/mcp", { method: "POST", headers: { ...legacyHeaders, Origin: "https://evil.example.test" }, body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "ping" }) });
     assert.equal(disallowedOrigin.status, 403);
@@ -209,4 +210,4 @@ for (const method of ["none", "client_secret_basic", "client_secret_post"]) {
   assert.equal((await send("/api/oauth/authorize?" + query, { headers: session })).status, 400);
 }
 
-console.log("oauth-mcp-http-smoke PASS modern-only/legacy-rejected/CORS/preflight/metadata/login/consent/PKCE/replay/none+basic+post/optional-resource/scope/tools/publish/conflict/403/revoke/REST-denial; fake admin session, isolated local MongoDB only");
+console.log("oauth-mcp-http-smoke PASS modern+legacy-stateless/CORS/preflight/metadata/login/consent/PKCE/replay/none+basic+post/optional-resource/scope/tools/publish/conflict/403/revoke/REST-denial; fake admin session, isolated local MongoDB only");

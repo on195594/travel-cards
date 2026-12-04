@@ -145,7 +145,8 @@ const mcpHandler = createMcpHandler(
     return server;
   },
   {
-    legacy: "reject",
+    // Gemini web still speaks the 2025-era protocol; serve it statelessly next to 2026-07-28.
+    legacy: "stateless",
     responseMode: "json",
     maxSubscriptions: 0,
     keepAliveMs: 0,
