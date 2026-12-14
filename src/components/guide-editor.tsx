@@ -9,15 +9,11 @@ import { AttachmentFields } from "./editor/attachment-fields";
 import { blankDraft, contentOf, mergeSavedSnapshot, resizeGuideDays } from "./editor/draft";
 import { EditorPreview } from "./editor/editor-preview";
 import { ItineraryFields } from "./editor/itinerary-fields";
-import { isRecord, requestJson } from "./editor/request";
+import { requestJson } from "./editor/request";
 import { SectionFields } from "./editor/section-fields";
 import { SourceFields } from "./editor/source-fields";
 
 const subscribeToClient = () => () => {};
-
-function isGuideResponse(value: unknown): value is { guide: Guide } {
-  return isRecord(value) && isRecord(value.guide) && typeof value.guide.id === "string";
-}
 
 export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
   const router = useRouter();
@@ -81,10 +77,10 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
 
   // Optimistic revision checks make a retried save or transition safe: a stale write returns 409.
   async function request(url: string, options: RequestInit): Promise<Guide | undefined> {
-    const result = await requestJson(url, {
+    const result = await requestJson<{ guide: Guide }>(url, {
       ...options,
       headers: { "content-type": "application/json" },
-    }, isGuideResponse);
+    });
     if (result.kind === "ok") return result.data.guide;
     setMessage({ kind: "error", text: result.status === 409
       ? "保存冲突：服务器已有更新。当前表单内容已保留，请另行复制后刷新页面再合并。"
@@ -157,7 +153,6 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     file: File | undefined;
     endpoint: string;
     appendFields?: (form: FormData, file: File) => void;
-    isSuccess: (value: unknown) => value is T;
     onSuccess: (data: T) => void;
   }) {
     const file = options.file;
@@ -166,7 +161,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
       const form = new FormData();
       form.append("file", file);
       options.appendFields?.(form, file);
-      const result = await requestJson(options.endpoint, { method: "POST", body: form }, options.isSuccess, 60_000);
+      const result = await requestJson<T>(options.endpoint, { method: "POST", body: form }, 60_000);
       if (result.kind === "error") {
         setMessage({ kind: "error", text: result.message });
         return;
@@ -179,7 +174,6 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     await uploadAsset<ImageUpload>({
       file,
       endpoint: "/api/uploads",
-      isSuccess: (value): value is ImageUpload => isRecord(value) && typeof value.publicUrl === "string",
       onSuccess: (image) => {
         setDraft((current) => ({
           ...current,
@@ -198,7 +192,6 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
       file,
       endpoint: "/api/attachments",
       appendFields: (form, target) => form.append("name", target.name),
-      isSuccess: (value): value is { attachment: GuideAttachment } => isRecord(value) && isRecord(value.attachment),
       onSuccess: ({ attachment }) => {
         setDraft((current) => ({
           ...current,
@@ -219,11 +212,11 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
   async function remove() {
     if (!saved || isSubmittingRef.current || !window.confirm("确定删除这篇攻略？此操作无法撤销。") || !beginOperation()) return;
     try {
-      const result = await requestJson(`/api/guides/${saved.id}`, {
+      const result = await requestJson<null>(`/api/guides/${saved.id}`, {
         method: "DELETE",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ expectedRevision: saved.revision }),
-      }, (value): value is null => value === null);
+      });
       if (result.kind === "ok") {
         router.push("/admin/guides");
         return;

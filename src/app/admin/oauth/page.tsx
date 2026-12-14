@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdminPage } from "@/auth";
-import { assertAdminOrToken } from "@/lib/admin";
 import { listMcpClientAuthorizations } from "@/lib/mcp/oauth-clients";
 import { OAUTH_SCOPE_LABELS } from "@/lib/oauth-scopes";
 
@@ -11,7 +10,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "外部应用授权", robots: { index: false, follow: false }, referrer: "same-origin" };
 export default async function OAuthClientsPage({ searchParams }: { searchParams: Promise<{ revoked?: string }> }) {
   if (process.env.MCP_OAUTH_ENABLED !== "true") notFound();
-  assertAdminOrToken(await requireAdminPage(), null);
+  await requireAdminPage();
   const clients = await listMcpClientAuthorizations();
   const revoked = (await searchParams).revoked === "1";
   return (

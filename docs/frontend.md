@@ -5,9 +5,9 @@
 ## 入口
 
 - 首页：`src/app/page.tsx`，配合 `GuideSearch`、`GuideCard`。
-- 详情页：`src/app/guides/[slug]/page.tsx`。
+- 详情页：`src/app/guides/[slug]/page.tsx`（含 `AtlasGridArt` 详情刊头装饰网格）。
 - 管理后台：`src/app/admin/`，编辑器是 `GuideEditor`；后台的 `SiteHeader` 带 `hardNav`，这样在编辑器里点品牌返回时，也会触发离开保护。
-- 共享组件：`SiteHeader`（含 `ThemeToggle`）、`SiteFooter`、`AtlasGridArt`（详情刊头的装饰性网格，`aria-hidden`）。
+- 共享组件：`SiteHeader`（含 `ThemeToggle`）、`SiteFooter`。
 - 主题：`src/app/layout.tsx` 读写 `localStorage` 键 `travel-cards-theme`，结果写到 `html[data-theme]`。
 
 ## 视觉方向

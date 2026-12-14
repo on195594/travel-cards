@@ -2,15 +2,9 @@
 
 import { useState } from "react";
 import type { GuideAnswer, GuideCandidate, GuideDraftInput, SourceRef } from "@/lib/guides/schema";
-import { isRecord, requestJson } from "./request";
+import { requestJson } from "./request";
 
 type AiResponse = { result: { kind: "clarification"; questions: string[] } | { kind: "candidate"; data: GuideCandidate | GuideAnswer } };
-
-function isAiResponse(value: unknown): value is AiResponse {
-  if (!isRecord(value) || !isRecord(value.result)) return false;
-  if (value.result.kind === "clarification") return Array.isArray(value.result.questions);
-  return value.result.kind === "candidate" && isRecord(value.result.data);
-}
 
 function aiContentOf(guide: GuideDraftInput): GuideCandidate {
   return {
@@ -61,11 +55,11 @@ export function AiAssistant({ draft, busy, operate, onError, onAdopt }: Props) {
   function runAi(action: "generate" | "revise" | "answer", body: unknown) {
     return operate(async () => {
       setQuestions([]);
-      const result = await requestJson(`/api/ai/${action}`, {
+      const result = await requestJson<AiResponse>(`/api/ai/${action}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
-      }, isAiResponse, 60_000);
+      }, 60_000);
       if (result.kind === "error") {
         onError(result.message);
         return;

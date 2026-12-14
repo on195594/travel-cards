@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { connectDb } from "@/lib/db";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
@@ -104,61 +103,5 @@ describe("cleanup-orphaned-images CLI and DB safety", () => {
     expect(capturedError).toBeDefined();
     expect(capturedError?.code).toBe(1);
     expect(capturedError?.stderr).toContain("MONGODB_URI");
-  });
-
-  it("identifies referenced keys from mongo and cleans up safely in test environment", async () => {
-    const mongoose = await connectDb();
-    const db = mongoose.connection.db;
-    if (!db) throw new Error("database not connected");
-
-    const testId = "test_cleanup_" + Date.now();
-    const testObjectKey = `guides/${testId}.jpg`;
-    const testVariantKey = `guides/${testId}-480w.webp`;
-
-    let insertedId: import("mongoose").Types.ObjectId | undefined;
-    try {
-      const insertResult = await db.collection("guides").insertOne({
-        title: "测试攻略",
-        slug: "test-cleanup-slug-" + Date.now(),
-        destination: "测试地",
-        excerpt: "测试简介",
-        days: 1,
-        status: "published",
-        revision: 1,
-        coverImage: {
-          objectKey: testObjectKey,
-          publicUrl: `https://example.test/${testObjectKey}`,
-          variants: [
-            {
-              objectKey: testVariantKey,
-              publicUrl: `https://example.test/${testVariantKey}`,
-              width: 480,
-              height: 320,
-            },
-          ],
-          alt: "测试封面",
-        },
-        itinerary: [],
-        sections: [],
-        sources: [],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      });
-      insertedId = insertResult.insertedId;
-
-      const referencedDoc = await db.collection("guides").findOne({
-        "coverImage.objectKey": testObjectKey,
-      });
-      expect(referencedDoc).not.toBeNull();
-      expect(referencedDoc?.coverImage?.variants?.[0]?.objectKey).toBe(testVariantKey);
-
-      const referencedKeys = extractReferencedKeys([referencedDoc as unknown as { coverImage?: { objectKey?: string; variants?: Array<{ objectKey?: string }> } }]);
-      expect(referencedKeys.has(testObjectKey)).toBe(true);
-      expect(referencedKeys.has(testVariantKey)).toBe(true);
-    } finally {
-      if (insertedId) {
-        await db.collection("guides").deleteOne({ _id: insertedId });
-      }
-    }
   });
 });

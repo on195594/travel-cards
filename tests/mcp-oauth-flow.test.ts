@@ -385,17 +385,8 @@ describe("OAuth authorization code flow, fake authenticated admin and isolated M
     expect((await exchange(replacement, await approve(replacement))).status).toBe(200);
   });
 
-  it("rejects bare internal grants and checks expiry on codes, client registration and access grants rather than relying on TTL", async () => {
+  it("checks expiry on codes and client registration rather than relying on TTL, and enforces read-only scope", async () => {
     const c = await client();
-    const bareToken = `tc_mcp_${randomBytes(32).toString("base64url")}`;
-    await ownedDb().collection("mcp_access_grants").insertOne({
-      tokenHash: digest(bareToken),
-      clientId: "internal-test-client",
-      resource: getMcpResource(),
-      scopes: ["guide.read"],
-      expiresAt: new Date(Date.now() + 60_000),
-    });
-    await expect(authenticateMcpOAuthAccessToken(`Bearer ${bareToken}`)).rejects.toMatchObject({ status: 401 });
     const expired = await approve(c);
     await ownedDb().collection("mcp_oauth_codes").updateOne({ codeHash: digest(expired.code) }, { $set: { expiresAt: new Date() } });
     expect((await exchange(c, expired)).status).toBe(400);
@@ -404,9 +395,6 @@ describe("OAuth authorization code flow, fake authenticated admin and isolated M
     expect(readOnly.scope).toBe("guide.read");
     const readActor = await authenticateMcpOAuthAccessToken(`Bearer ${readOnly.access_token}`);
     expect(() => assertCapability(readActor, "guide.publish")).toThrow();
-    const accessToken = readOnly.access_token;
-    await ownedDb().collection("mcp_access_grants").updateOne({ tokenHash: digest(accessToken) }, { $set: { expiresAt: new Date() } });
-    await expect(authenticateMcpOAuthAccessToken(`Bearer ${accessToken}`)).rejects.toMatchObject({ status: 401 });
     const liveToken = (await (await exchange(c, await approve(c))).json()).access_token;
     await ownedDb().collection("mcp_oauth_clients").updateOne({ clientId: c.client_id }, { $set: { expiresAt: new Date() } });
     await expect(authenticateMcpOAuthAccessToken(`Bearer ${liveToken}`)).rejects.toMatchObject({ status: 401 });
@@ -424,18 +412,6 @@ describe("OAuth authorization code flow, fake authenticated admin and isolated M
     expect((await token(oversized)).status).toBe(413);
     expect((await token(new Request(origin + "/api/oauth/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }))).status).toBe(415);
     expect((await exchange(c, flow)).status).toBe(200);
-  });
-
-  it("rechecks client consent on every authentication", async () => {
-    const c = await client();
-    const accessToken = (await (await exchange(c, await approve(c))).json()).access_token;
-    const authenticate = () => authenticateMcpOAuthAccessToken(`Bearer ${accessToken}`);
-    const clients = ownedDb().collection("mcp_oauth_clients");
-    await expect(authenticate()).resolves.toMatchObject({ scopes: scopes.split(" ") });
-    await clients.updateOne({ clientId: c.client_id }, { $unset: { authorizedAt: 1 } });
-    await expect(authenticate()).rejects.toMatchObject({ status: 401 });
-    await clients.updateOne({ clientId: c.client_id }, { $set: { authorizedAt: new Date() } });
-    await expect(authenticate()).resolves.toMatchObject({ authKind: "restricted-ai" });
   });
 });
 

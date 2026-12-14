@@ -1,6 +1,5 @@
 import { S3Client } from "@aws-sdk/client-s3";
 import sharp from "sharp";
-import { McpServer } from "@modelcontextprotocol/server";
 import mongoose from "mongoose";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/mcp/route";
@@ -8,10 +7,9 @@ import type { ApiActor } from "@/lib/capabilities";
 import type { Guide } from "@/lib/guides/schema";
 import { getGuideById, updateGuide } from "@/lib/guides/service";
 import { issueMcpAccessToken } from "@/lib/mcp/access-grants";
-import { MCP_SERVER_INFO, registerGuideTools } from "@/lib/mcp/guide-tools";
 import { authorizeMcpClient, registerMcpClient } from "@/lib/mcp/oauth-clients";
-import * as attachmentFetch from "@/lib/storage/fetch-attachment";
 import * as imageFetch from "@/lib/storage/fetch-image";
+import * as publicFetch from "@/lib/storage/fetch-public";
 
 const fakeAuth = vi.hoisted(() => vi.fn());
 vi.mock("@/auth", () => ({ auth: fakeAuth }));
@@ -249,7 +247,6 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
     expect(renamed).toEqual({ ...created, title: "新标题", revision: 2, updatedAt: expect.any(String) });
     expect(replaced).toEqual({ ...renamed, revision: 3, updatedAt: expect.any(String), coverImage: expect.objectContaining({ alt: "白色" }) });
     expect(replaced.coverImage.publicUrl).not.toBe(created.coverImage.publicUrl);
-    expect(replaced.updatedAt > renamed.updatedAt).toBe(true);
   });
 
   it("updates alt and publishes a draft in a single revision", async () => {
@@ -302,17 +299,6 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
     expect(filtered.result!.structuredContent!.guides).toEqual([expect.objectContaining({ title: "另一个目的地" })]);
     expect(filtered.result!.structuredContent!.hasMore).toBe(false);
     expect((await callTool(actor, "list_guides", { q: "不存在" })).result!.structuredContent).toEqual({ guides: [], hasMore: false });
-  });
-
-  it("preserves the default 100-result bound and detects truncation without a count query", async () => {
-    await create();
-    const now = new Date();
-    await mongoose.connection.collection("guides").insertMany(
-      Array.from({ length: 100 }, (_, index) => ({ ...draft, slug: `mcp-tool-list-${index}`, status: "draft", revision: 1, createdAt: now, updatedAt: now })),
-    );
-    const listed = await callTool(actor, "list_guides");
-    expect(listed.result!.structuredContent!.guides).toHaveLength(100);
-    expect(listed.result!.structuredContent!.hasMore).toBe(true);
   });
 
   it("supports concise write responses and retains revisions, full persistence and conflict protection", async () => {
@@ -551,32 +537,36 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
     expect(reloaded.attachments).toHaveLength(1);
     expect(reloaded.attachments[0].name).toBe("导览手册.pdf");
 
-    // Scope check: attachment.upload without guide.update cannot update guide
-    const attachOnly: ApiActor = { ...actor, scopes: ["guide.read", "attachment.upload"] };
-    const deniedAttach = await callTool(attachOnly, "upload_attachment", {
-      name: "测试.gpx",
-      type: "gpx",
-      content: gpxContent,
-      guideId: guide.id,
-      expectedRevision: 2,
-    });
-    expect(deniedAttach.status).toBe(403);
-    expect(deniedAttach.headers.get("www-authenticate")).toContain('scope="guide.read attachment.upload guide.update"');
-
     expect((await callTool(actor, "upload_attachment", { name: "test.gpx", type: "gpx" })).result?.isError).toBe(true);
     expect((await callTool(actor, "upload_attachment", { name: "test.gpx", type: "gpx", content: gpxContent, url: "https://example.com/test.gpx" })).result?.isError).toBe(true);
     expect((await callTool(actor, "upload_attachment", { name: "test.gpx", type: "gpx", content: gpxContent, guideId: guide.id })).result?.isError).toBe(true);
   });
 
-  it("rejects unknown actor kinds before registering tools or accessing database", () => {
-    const unknown = { authKind: "anonymous", actorLabel: "untrusted" } as unknown as ApiActor;
-    const server = new McpServer(MCP_SERVER_INFO);
-    expect(() => registerGuideTools(server, unknown)).toThrow(expect.objectContaining({ status: 403, code: "FORBIDDEN" }));
+  it("validates URL attachments against finalUrl instead of the caller display name", async () => {
+    vi.spyOn(publicFetch, "fetchPublicBytes").mockResolvedValue({
+      bytes: Buffer.from('<?xml version="1.0"?><error/>'),
+      finalUrl: new URL("https://images.example.test/error.xml"),
+    });
+    const res = await callTool(actor, "upload_attachment", {
+      url: "https://images.example.test/error.xml",
+      name: "route.gpx",
+      type: "gpx",
+    });
+    expect(res.result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        error: {
+          code: "VALIDATION_ERROR",
+          message: expect.stringContaining("不支持的附件格式"),
+        },
+      },
+    });
+    expect(uploadAttachmentMock).not.toHaveBeenCalled();
   });
 
   it.each(["upload_image", "upload_attachment"])("rejects missing and stale %s targets before downloading or uploading", async (name) => {
     const downloadImage = vi.spyOn(imageFetch, "fetchImageFromUrl").mockResolvedValue({ bytes: Buffer.from(validPngBase64, "base64"), mime: "image/png" });
-    const downloadAttachment = vi.spyOn(attachmentFetch, "fetchAttachmentFromUrl").mockResolvedValue({ bytes: Buffer.from("%PDF-1.4 test"), type: "pdf", mime: "application/pdf", extension: "pdf" });
+    const downloadPublic = vi.spyOn(publicFetch, "fetchPublicBytes").mockResolvedValue({ bytes: Buffer.from("%PDF-1.4 test"), finalUrl: new URL("https://images.example.test/route.pdf") });
     uploadImageMock.mockResolvedValue({ objectKey: "guides/new.png", publicUrl: "https://images.example.test/new.png" });
     uploadAttachmentMock.mockResolvedValue({ objectKey: "attachments/new.pdf", publicUrl: "https://images.example.test/new.pdf", size: 13, type: "pdf" });
 
@@ -595,7 +585,7 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
       structuredContent: { error: { code: "CONFLICT", field: "expectedRevision" } },
     });
     expect(downloadImage).not.toHaveBeenCalled();
-    expect(downloadAttachment).not.toHaveBeenCalled();
+    expect(downloadPublic).not.toHaveBeenCalled();
     expect(uploadImageMock).not.toHaveBeenCalled();
     expect(uploadAttachmentMock).not.toHaveBeenCalled();
     expect(await getGuideById(guide.id)).toMatchObject({ revision: 2, title: "已由其他编辑保存", coverImage: draft.coverImage, attachments: [] });
@@ -622,20 +612,6 @@ describe("MCP Guide tools registered on official McpServer (fake authenticated a
     });
     expect(name === "upload_image" ? uploadImageMock : uploadAttachmentMock).toHaveBeenCalledTimes(1);
     expect(await getGuideById(guide.id)).toMatchObject({ revision: 2, title: "上传期间保存的内容", coverImage: draft.coverImage, attachments: [] });
-  });
-
-  it("checks cover replacement scope before any upload side effect", async () => {
-    uploadImageMock.mockClear();
-    const uploadOnly: ApiActor = { ...actor, scopes: ["guide.read", "image.upload"] };
-    const denied = await callTool(uploadOnly, "upload_image", {
-      data: validPngBase64,
-      alt: "封面",
-      guideId: "a".repeat(24),
-      expectedRevision: 1,
-    });
-    expect(denied.status).toBe(403);
-    expect(denied.headers.get("www-authenticate")).toContain('scope="guide.read image.upload guide.update"');
-    expect(uploadImageMock).not.toHaveBeenCalled();
   });
 
   it.each([

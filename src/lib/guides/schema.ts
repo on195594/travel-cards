@@ -101,30 +101,30 @@ const draftGuideObject = z.object({
   attachments: z.array(guideAttachmentSchema).default([]),
 });
 
-export function checkDayNumbers(value: { days: number; itinerary: Array<{ day: number }> }, context: z.RefinementCtx) {
+function dayNumberIssues(value: { days: number; itinerary: Array<{ day: number }> }) {
+  const issues: Array<{ code: "custom"; path: ["itinerary"]; message: string; input: number }> = [];
   const seen = new Set<number>();
   for (const entry of value.itinerary) {
-    if (entry.day > value.days) context.addIssue({ code: "custom", path: ["itinerary"], message: `第 ${entry.day} 天超出总天数` });
-    if (seen.has(entry.day)) context.addIssue({ code: "custom", path: ["itinerary"], message: `第 ${entry.day} 天重复` });
+    if (entry.day > value.days) issues.push({ code: "custom", path: ["itinerary"], message: `第 ${entry.day} 天超出总天数`, input: entry.day });
+    if (seen.has(entry.day)) issues.push({ code: "custom", path: ["itinerary"], message: `第 ${entry.day} 天重复`, input: entry.day });
     seen.add(entry.day);
   }
+  return issues;
+}
+
+export function checkDayNumbers(value: { days: number; itinerary: Array<{ day: number }> }, context: z.RefinementCtx) {
+  for (const issue of dayNumberIssues(value)) context.addIssue({ code: "custom", path: issue.path, message: issue.message });
+}
+
+export function assertDayNumbers(value: { days: number; itinerary: Array<{ day: number }> }): void {
+  const issues = dayNumberIssues(value);
+  if (issues.length) throw new z.ZodError(issues);
 }
 
 export const guideDraftInputSchema = draftGuideObject.superRefine(checkDayNumbers);
 export const guideCreateInputSchema = draftGuideObject.extend({
   publish: z.boolean().optional(),
   status: z.enum(["draft", "published"]).optional(),
-}).superRefine(checkDayNumbers);
-export const guideCandidateSchema = draftGuideObject.omit({ slug: true, coverImage: true, attachments: true }).required().superRefine(checkDayNumbers);
-export const guideAnswerSchema = z.object({ answer: z.string().trim().min(1), sources: z.array(sourceRefSchema) });
-
-export const guideSchema = draftGuideObject.extend({
-  id: z.string(),
-  status: z.enum(["draft", "published"]),
-  revision: z.number().int().min(1),
-  publishedAt: z.string().datetime().optional(),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
 }).superRefine(checkDayNumbers);
 
 export const guidePatchSchema = z.object({
@@ -145,11 +145,36 @@ export const expectedRevisionSchema = z.object({ expectedRevision: z.number().in
 export const MAX_SEARCH_QUERY_LENGTH = 200;
 export type GuideListOptions = { q?: string; limit?: number };
 
-export type Guide = z.infer<typeof guideSchema>;
+export type GuideDraftInput = z.infer<typeof guideDraftInputSchema>;
+export type Guide = GuideDraftInput & {
+  id: string;
+  status: "draft" | "published";
+  revision: number;
+  publishedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+export type GuideCandidate = Omit<Guide, "id" | "slug" | "coverImage" | "attachments" | "status" | "revision" | "publishedAt" | "createdAt" | "updatedAt">;
+export type GuideAnswer = { answer: string; sources: SourceRef[] };
 export type GuideSummary = Pick<Guide, "id" | "title" | "slug" | "destination" | "excerpt" | "days" | "coverImage" | "status" | "revision" | "publishedAt" | "createdAt" | "updatedAt"> & {
   hasRouteTrack?: true;
   hasAttachments?: true;
 };
+
+export function guideContent(guide: Guide): GuideDraftInput {
+  return {
+    title: guide.title,
+    ...(guide.slug ? { slug: guide.slug } : {}),
+    destination: guide.destination,
+    excerpt: guide.excerpt,
+    days: guide.days,
+    ...(guide.coverImage ? { coverImage: guide.coverImage } : {}),
+    itinerary: guide.itinerary,
+    sections: guide.sections,
+    sources: guide.sources,
+    attachments: guide.attachments ?? [],
+  };
+}
 
 export function toGuideSummary(guide: GuideSummary & { attachments?: { type: string }[] }): GuideSummary {
   const { id, title, slug, destination, excerpt, days, coverImage, status, revision, publishedAt, createdAt, updatedAt } = guide;
@@ -160,7 +185,4 @@ export function toGuideSummary(guide: GuideSummary & { attachments?: { type: str
     ...(attachments.length > 0 && { hasAttachments: true }),
   };
 }
-export type GuideDraftInput = z.infer<typeof guideDraftInputSchema>;
-export type GuideCandidate = z.infer<typeof guideCandidateSchema>;
-export type GuideAnswer = z.infer<typeof guideAnswerSchema>;
 export type SourceRef = z.infer<typeof sourceRefSchema>;

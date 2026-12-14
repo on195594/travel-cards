@@ -1,4 +1,6 @@
-import type { Guide, GuideDraftInput } from "@/lib/guides/schema";
+import { guideContent, type Guide, type GuideDraftInput } from "@/lib/guides/schema";
+
+export { guideContent as contentOf };
 
 export const blankDraft: GuideDraftInput = {
   title: "",
@@ -10,21 +12,6 @@ export const blankDraft: GuideDraftInput = {
   sources: [],
   attachments: [],
 };
-
-export function contentOf(guide: Guide): GuideDraftInput {
-  return {
-    title: guide.title,
-    slug: guide.slug,
-    destination: guide.destination,
-    excerpt: guide.excerpt,
-    days: guide.days,
-    coverImage: guide.coverImage,
-    itinerary: guide.itinerary,
-    sections: guide.sections,
-    sources: guide.sources,
-    attachments: guide.attachments ?? [],
-  };
-}
 
 export function replaceAt<T>(list: T[], index: number, patch: Partial<T>): T[] {
   return list.map((entry, inner) => inner === index ? { ...entry, ...patch } : entry);
@@ -46,7 +33,7 @@ export function resizeGuideDays(current: GuideDraftInput, days: number): GuideDr
 
 // Fields edited while a save was in flight keep the newer local value.
 export function mergeSavedSnapshot(current: GuideDraftInput, sent: GuideDraftInput, saved: Guide): GuideDraftInput {
-  const merged = contentOf(saved);
+  const merged = guideContent(saved);
   for (const key of new Set([...Object.keys(sent), ...Object.keys(current)]) as Set<keyof GuideDraftInput>) {
     if (JSON.stringify(current[key]) !== JSON.stringify(sent[key])) {
       (merged as Record<string, unknown>)[key] = current[key];

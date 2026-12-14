@@ -17,9 +17,9 @@ import {
 import { getSiteOrigin } from "@/lib/env";
 import { normalizeGuideText } from "@/lib/guides/typography";
 import { HttpError } from "@/lib/http";
-import { MAX_ATTACHMENT_BYTES, uploadAttachment, validateAttachment, type AttachmentType } from "@/lib/storage/attachments";
-import { fetchAttachmentFromUrl } from "@/lib/storage/fetch-attachment";
+import { MAX_ATTACHMENT_BYTES, uploadAttachment, validateAttachment } from "@/lib/storage/attachments";
 import { fetchImageFromUrl } from "@/lib/storage/fetch-image";
+import { fetchPublicBytes } from "@/lib/storage/fetch-public";
 import { detectImageMime, uploadImage } from "@/lib/storage/r2";
 
 export const MCP_SERVER_INFO = { name: "travel-cards", version: "2.0.0" } as const;
@@ -65,17 +65,6 @@ async function uploadCover(source: { url?: string; data?: string; mime?: string 
   } catch (error) {
     throw new ImageUploadError(field, error instanceof HttpError ? error.message : "封面图片下载或上传失败");
   }
-}
-
-function parseAttachmentData(data: string, type: AttachmentType, name: string): { bytes: Uint8Array } {
-  let base64 = data.trim();
-  const dataUriMatch = base64.match(/^data:[^;]+;base64,([\s\S]+)$/);
-  if (dataUriMatch) base64 = dataUriMatch[1].trim();
-  const bytes = Buffer.from(base64, "base64");
-  if (bytes.length === 0) throw new HttpError(400, "EMPTY_FILE", "附件文件不能为空");
-  if (bytes.length > MAX_ATTACHMENT_BYTES) throw new HttpError(413, "FILE_TOO_LARGE", "附件文件不能超过 20 MiB");
-  validateAttachment(bytes, type, name);
-  return { bytes };
 }
 
 const id = z.string().regex(/^[a-f\d]{24}$/i);
@@ -355,13 +344,19 @@ const tools: readonly ToolEntry[] = [
       const current = await uploadTarget(actor, parsed.guideId, parsed.expectedRevision);
       let bytes: Uint8Array;
       if (parsed.url) {
-        const fetched = await fetchAttachmentFromUrl(parsed.url, parsed.type);
+        const fetched = await fetchPublicBytes(parsed.url, {
+          label: "附件",
+          accept: "application/pdf,application/gpx+xml,application/vnd.google-earth.kml+xml,text/xml,*/*;q=0.8",
+          maxBytes: MAX_ATTACHMENT_BYTES,
+          maxBytesMessage: "附件文件不能超过 20 MiB",
+          fetchErrorCode: "ATTACHMENT_FETCH_FAILED",
+        });
+        validateAttachment(fetched.bytes, parsed.type, fetched.finalUrl.pathname.split("/").pop() || "");
         bytes = fetched.bytes;
       } else if (parsed.content) {
         bytes = Buffer.from(parsed.content, "utf-8");
-        if (bytes.length === 0) throw new HttpError(400, "EMPTY_FILE", "附件内容不能为空");
       } else {
-        bytes = parseAttachmentData(parsed.data!, parsed.type, parsed.name).bytes;
+        bytes = Buffer.from(parsed.data!.trim().replace(/^data:[^;]+;base64,/i, "").trim(), "base64");
       }
       const uploaded = await uploadAttachment(bytes, parsed.name, parsed.type);
       const attachment: GuideAttachment = {

@@ -109,7 +109,7 @@ describe("guide editor requests", () => {
     const result = guideDraftInputSchema.safeParse({ ...draft("保留标题"), itinerary: [{ day: 1, title: "", items: [{ place: "", description: "" }] }] });
     if (result.success) throw new Error("Expected invalid itinerary");
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ error: { message: "请求数据无效", issues: result.error.issues } }, { status: 400 })));
-    const response = await requestJson("/api/guides", {}, (value): value is never => !value);
+    const response = await requestJson("/api/guides", {});
     expect(response).toMatchObject({ kind: "error", status: 400 });
     if (response.kind !== "error") throw new Error("Expected error");
     expect(response.message).toContain("逐日行程 · 第 1 天 · 标题：请填写此项。");
@@ -124,14 +124,11 @@ describe("guide editor requests", () => {
       .mockResolvedValueOnce(new Response(null, { status: 502 }))
       .mockRejectedValueOnce(new Error("network failed"));
     vi.stubGlobal("fetch", fetchMock);
-    const isValue = (value: unknown): value is { value: string } =>
-      Boolean(value) && typeof value === "object" && typeof (value as { value?: unknown }).value === "string";
 
-    await expect(requestJson("/error", {}, isValue)).resolves.toEqual({ kind: "error", status: 400, message: "具体错误" });
-    await expect(requestJson("/ok", {}, isValue)).resolves.toEqual({ kind: "ok", data: { value: "ok" } });
-    await expect(requestJson("/gateway", {}, isValue)).resolves.toMatchObject({ kind: "error", status: 502, message: expect.stringContaining("刷新页面核对") });
-    await expect(requestJson("/network", {}, isValue)).resolves.toMatchObject({ kind: "error", status: 0, message: expect.stringContaining("刷新页面核对") });
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "/error", expect.objectContaining({ cache: "no-store" }));
+    await expect(requestJson<{ value: string }>("/error", {})).resolves.toEqual({ kind: "error", status: 400, message: "具体错误" });
+    await expect(requestJson<{ value: string }>("/ok", {})).resolves.toEqual({ kind: "ok", data: { value: "ok" } });
+    await expect(requestJson<{ value: string }>("/gateway", {})).resolves.toMatchObject({ kind: "error", status: 502, message: expect.stringContaining("刷新页面核对") });
+    await expect(requestJson<{ value: string }>("/network", {})).resolves.toMatchObject({ kind: "error", status: 0, message: expect.stringContaining("刷新页面核对") });
   });
 });
 

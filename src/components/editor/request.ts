@@ -4,7 +4,7 @@ export type ClientRequestResult<T> =
 
 const LOST_RESPONSE = "请求失败或超时，结果未确认；请刷新页面核对后再继续。";
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object";
 }
 
@@ -35,7 +35,6 @@ function errorMessage(value: unknown): string | undefined {
 export async function requestJson<T>(
   url: string,
   options: RequestInit,
-  isSuccess: (value: unknown) => value is T,
   timeoutMs = 15_000,
 ): Promise<ClientRequestResult<T>> {
   try {
@@ -44,10 +43,9 @@ export async function requestJson<T>(
       ...options,
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const data: unknown = response.status === 204
-      ? null
-      : await response.json().catch(() => undefined);
-    if (response.ok && isSuccess(data)) return { kind: "ok", data };
+    if (response.ok && response.status === 204) return { kind: "ok", data: null as T };
+    const data: unknown = await response.json().catch(() => undefined);
+    if (response.ok && data !== undefined) return { kind: "ok", data: data as T };
     return { kind: "error", status: response.status, message: errorMessage(data) ?? LOST_RESPONSE };
   } catch {
     return { kind: "error", status: 0, message: LOST_RESPONSE };

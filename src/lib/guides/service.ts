@@ -2,8 +2,9 @@ import type { output } from "zod";
 import { revalidateTag } from "next/cache";
 import { HttpError } from "@/lib/http";
 import {
+  assertDayNumbers,
+  guideContent,
   guideCreateInputSchema,
-  guideDraftInputSchema,
   guidePatchSchema,
   expectedRevisionSchema,
   MAX_SEARCH_QUERY_LENGTH,
@@ -67,21 +68,6 @@ async function conflictOrMissing(id: string): Promise<never> {
     );
   }
   throw new HttpError(404, "NOT_FOUND", "攻略不存在");
-}
-
-function contentOf(guide: Guide): GuideDraftInput {
-  return {
-    title: guide.title,
-    slug: guide.slug,
-    destination: guide.destination,
-    excerpt: guide.excerpt,
-    days: guide.days,
-    coverImage: guide.coverImage,
-    itinerary: guide.itinerary,
-    sections: guide.sections,
-    sources: guide.sources,
-    attachments: guide.attachments ?? [],
-  };
 }
 
 function validatePublish(
@@ -161,10 +147,11 @@ export async function updateGuide(id: string, input: unknown): Promise<Guide> {
 }
 
 export async function patchGuide(current: Guide, patch: Omit<output<typeof guidePatchSchema>, "expectedRevision">, publish = false): Promise<Guide> {
-  const merged = guideDraftInputSchema.parse({
-    ...contentOf(current),
-    ...patch,
-  });
+  const definedPatch = Object.fromEntries(
+    Object.entries(patch).filter(([key, value]) => value !== undefined || key === "slug" || key === "coverImage"),
+  ) as Partial<GuideDraftInput>;
+  const merged: GuideDraftInput = { ...guideContent(current), ...definedPatch };
+  assertDayNumbers(merged);
   return saveGuideUpdate(current, merged, publish, patch);
 }
 

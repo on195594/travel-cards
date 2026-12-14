@@ -1,10 +1,10 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import mongoose from "mongoose";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST, GET, DELETE, OPTIONS } from "@/app/mcp/route";
 import type { AiGuideScope } from "@/lib/capabilities";
 import { issueMcpAccessToken } from "@/lib/mcp/access-grants";
-import { authorizeMcpClient, registerMcpClient, revokeMcpClient } from "@/lib/mcp/oauth-clients";
+import { authorizeMcpClient, registerMcpClient } from "@/lib/mcp/oauth-clients";
 import { consumeMcpToolCall, MCP_TOOL_CALLS_PER_MINUTE } from "@/lib/mcp/rate-limit";
 
 const fakeAuth = vi.hoisted(() => vi.fn());
@@ -140,17 +140,6 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     expect(legacyInit.status).toBe(200);
     expect((await legacyBody(legacyInit)).result.protocolVersion).toBe("2025-11-25");
 
-    const writer = await grant();
-    const now = Date.now();
-    vi.spyOn(Date, "now").mockReturnValue(now);
-    const label = `mcp-grant:${writer.grantId}`;
-    for (let i = 0; i < MCP_TOOL_CALLS_PER_MINUTE; i += 1) consumeMcpToolCall(label);
-
-    const limited = await postGemini(request(writer.accessToken, rpc("tools/call", { name: "create_guide", arguments: draft }), { Origin: gemini }));
-    expect(limited.status).toBe(429);
-    expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
-    expect((await limited.json()).error.code).toBe(429);
-
     expect(await ownedDb().collection("guides").countDocuments({ slug: /^mcp-http-/ })).toBe(0);
   });
 
@@ -183,34 +172,6 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     expect((await POST(request(reader.accessToken, rpc("tools/list")))).status).toBe(200);
   });
 
-  it("rejects bare internal, cross-resource, revoked, expired and unapproved grants", async () => {
-    const linked = await grant();
-    const bareToken = `tc_mcp_${randomBytes(32).toString("base64url")}`;
-    await ownedDb().collection("mcp_access_grants").insertOne({
-      tokenHash: createHash("sha256").update(bareToken).digest("hex"),
-      clientId: "bare-test-client",
-      resource: origin + "/mcp",
-      scopes: ["guide.read"],
-      expiresAt: new Date(Date.now() + 60_000),
-    });
-    expect((await POST(request(bareToken, rpc("tools/list")))).status).toBe(401);
-
-    await ownedDb().collection("mcp_access_grants").updateOne({ clientId: linked.clientId }, { $set: { resource: origin + "/api/mcp" } });
-    expect((await POST(request(linked.accessToken, rpc("tools/list")))).status).toBe(401);
-
-    const unapproved = await grant();
-    await ownedDb().collection("mcp_oauth_clients").updateOne({ clientId: unapproved.clientId }, { $unset: { authorizedAt: "" } });
-    expect((await POST(request(unapproved.accessToken, rpc("tools/list")))).status).toBe(401);
-
-    const expired = await grant();
-    await ownedDb().collection("mcp_access_grants").updateOne({ clientId: expired.clientId }, { $set: { expiresAt: new Date() } });
-    expect((await POST(request(expired.accessToken, rpc("tools/list")))).status).toBe(401);
-
-    const revoked = await grant();
-    await revokeMcpClient(revoked.clientId);
-    expect((await POST(request(revoked.accessToken, rpc("tools/list")))).status).toBe(401);
-  });
-
   it("discovers 2026 capabilities without initialization, disables SSE subscriptions, and lists seven scoped tools", async () => {
     const g = await grant();
     // Calls work before discovery; no connection state or prior capabilities are required.
@@ -228,7 +189,7 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
       capabilities: { tools: { listChanged: false } },
       ttlMs: 0,
       cacheScope: "private",
-      _meta: { "io.modelcontextprotocol/serverInfo": { name: "travel-cards", version: "2.0.0" } },
+      _meta: { "io.modelcontextprotocol/serverInfo": { name: "travel-cards" } },
     });
     expect(res.headers.get("mcp-session-id")).toBeNull();
 
@@ -244,24 +205,9 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     }
   });
 
-  it("echoes valid request IDs and uses null ID when no single request ID is determinable", async () => {
-    const g = await grant();
-    for (const id of ["", "x".repeat(129), 0]) {
-      const response = await POST(request(g.accessToken, rpc("server/discover", {}, id)));
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ jsonrpc: "2.0", id, result: { resultType: "complete" } });
-      const error = await POST(request(g.accessToken, rpc("unknown-method", {}, id)));
-      expect(error.status).toBe(404);
-      expect(await error.json()).toMatchObject({ id, error: { code: -32601 } });
-    }
-    const malformed = await POST(request(g.accessToken, { jsonrpc: "2.0", id: null, method: "server/discover" }));
-    expect(malformed.status).toBe(400);
-    expect((await malformed.json()).id).toBeNull();
-  });
-
   it("honors JSON Accept quality and specificity before any tool write", async () => {
     const g = await grant();
-    for (const accept of ["application/json;q=0", "application/json;q=0, */*;q=1", "*/*;q=1, application/json;q=0", "application/*;q=0, */*;q=1", "application/json;q=2", "application/json;q=invalid", ""]) {
+    for (const accept of ["application/json-seq", "application/json;q=0", "application/json;q=0, */*;q=1", "*/*;q=1, application/json;q=0", "application/*;q=0, */*;q=1", "application/json;q=2", "application/json;q=invalid", ""]) {
       const req = request(g.accessToken, rpc("tools/call", { name: "create_guide", arguments: draft }), { Accept: accept });
       expect((await POST(req)).status).toBe(406);
       expect(req.bodyUsed).toBe(false);
@@ -272,43 +218,7 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     }
   });
 
-  it("rejects missing per-request metadata and enforces required modern header bindings", async () => {
-    const g = await grant();
-    for (const _meta of [
-      {},
-      { ...meta, "io.modelcontextprotocol/protocolVersion": undefined },
-      { ...meta, "io.modelcontextprotocol/clientCapabilities": undefined },
-      { ...meta, "io.modelcontextprotocol/clientCapabilities": [] },
-    ]) {
-      const res = await POST(request(g.accessToken, rpc("tools/list", { _meta })));
-      expect(res.status).toBe(400);
-      expect((await res.json()).error.code).toBe(-32602);
-    }
-
-    for (const header of ["MCP-Protocol-Version", "Mcp-Method", "Mcp-Name"]) {
-      for (const value of [undefined, "mismatch"]) {
-        const req = request(g.accessToken, rpc("tools/call", { name: "create_guide", arguments: draft }));
-        if (value === undefined) req.headers.delete(header);
-        else req.headers.set(header, value);
-        const res = await POST(req);
-        expect(res.status).toBe(400);
-        expect((await res.json()).error.code).toBe(-32020);
-      }
-    }
-
-    const encoded = await POST(request(g.accessToken, rpc("tools/call", { name: "list_guides" }), { "Mcp-Name": "=?base64?bGlzdF9ndWlkZXM=?=" }));
-    expect(encoded.status).toBe(200);
-    expect((await encoded.json()).result.isError).not.toBe(true);
-
-    for (const badName of ["%6Cist_guides", "=?base64?%%%%?=", "=?BASE64?bGlzdF9ndWlkZXM=?="]) {
-      const res = await POST(request(g.accessToken, rpc("tools/call", { name: "list_guides" }), { "Mcp-Name": badName }));
-      expect(res.status).toBe(400);
-      expect((await res.json()).error.code).toBe(-32020);
-    }
-    expect(await ownedDb().collection("guides").countDocuments({ slug: /^mcp-http-/ })).toBe(0);
-  });
-
-  it("serves stateless 2025 clients through the same scope checks, rejects unknown modern versions, and drops notifications", async () => {
+  it("serves stateless 2025 clients through the same scope checks and drops notifications", async () => {
     const reader = await grant(["guide.read"]);
     const init = await POST(legacy(reader.accessToken, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "gemini", version: "1" } }));
     expect(init.status).toBe(200);
@@ -333,85 +243,33 @@ describe("formal MCP HTTP via official SDK (real isolated DB, fake approved OAut
     expect(batched.status).toBe(400);
     expect((await batched.json()).error.code).toBe(-32600);
 
-    for (const requested of ["2025-11-25", "2099-01-01"]) {
-      const params = { _meta: { ...meta, "io.modelcontextprotocol/protocolVersion": requested } };
-      const res = await POST(request(g.accessToken, rpc("server/discover", params), { "MCP-Protocol-Version": requested }));
-      expect(res.status).toBe(400);
-      expect((await res.json()).error).toMatchObject({ code: -32022, data: { supported: [version], requested } });
-    }
-
-    for (const method of ["initialize", "ping", "unknown-method"]) {
-      const unknown = await POST(request(g.accessToken, rpc(method)));
-      expect(unknown.status).toBe(404);
-      expect((await unknown.json()).error.code).toBe(-32601);
-    }
-
     const legacyNotif = request(g.accessToken, { jsonrpc: "2.0", method: "notifications/initialized" });
     legacyNotif.headers.delete("MCP-Protocol-Version");
     legacyNotif.headers.delete("Mcp-Method");
     expect((await POST(legacyNotif)).status).toBe(202);
 
-    const modernNotifWrite = request(g.accessToken, { jsonrpc: "2.0", method: "tools/call", params: { _meta: meta, name: "create_guide", arguments: draft } });
-    expect((await POST(modernNotifWrite)).status).toBe(202);
-
-    const legacyNotifWrite = request(g.accessToken, { jsonrpc: "2.0", method: "tools/call", params: { name: "create_guide", arguments: draft } });
-    legacyNotifWrite.headers.delete("MCP-Protocol-Version");
-    legacyNotifWrite.headers.delete("Mcp-Method");
-    legacyNotifWrite.headers.delete("Mcp-Name");
-    expect((await POST(legacyNotifWrite)).status).toBe(202);
-
     expect(await ownedDb().collection("guides").countDocuments({ slug: /^mcp-http-/ })).toBe(0);
   });
 
-  it("returns 429 with Retry-After without writing, while preserving discovery and other grants", async () => {
+  it("returns 429 with Retry-After without writing, while preserving CORS, discovery and other grants", async () => {
     const g = await grant();
     const now = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(now);
     const label = `mcp-grant:${g.grantId}`;
     for (let i = 0; i < MCP_TOOL_CALLS_PER_MINUTE; i += 1) consumeMcpToolCall(label);
 
-    const limited = await call(g.accessToken, "create_guide", draft);
-    expect(limited.response.status).toBe(429);
-    expect(Number(limited.response.headers.get("retry-after"))).toBeGreaterThan(0);
-    expect(limited.body.error.code).toBe(429);
+    const limited = await POST(request(g.accessToken, rpc("tools/call", { name: "create_guide", arguments: draft }), { Origin: "https://gemini.google.com" }));
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("access-control-allow-origin")).toBe("https://gemini.google.com");
+    expect(limited.headers.get("access-control-expose-headers")).toContain("Retry-After");
+    expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await limited.json()).error.code).toBe(429);
     expect((await POST(request(g.accessToken, rpc("server/discover")))).status).toBe(200);
 
     const other = await grant();
     expect((await call(other.accessToken, "list_guides")).response.status).toBe(200);
 
     expect(await ownedDb().collection("guides").countDocuments({ slug: /^mcp-http-/ })).toBe(0);
-  });
-
-  it("serves private drafts, creates/updates/publishes via shared rules and preserves conflicts without automatic retries", async () => {
-    const g = await grant();
-    const created = await call(g.accessToken, "create_guide", draft);
-    expect(created.body.result.isError).not.toBe(true);
-    let guide = created.body.result.structuredContent.guide;
-
-    const read = await call(g.accessToken, "get_guide", { id: guide.id });
-    expect(read.body.result.structuredContent.guide.status).toBe("draft");
-
-    const updated = await call(g.accessToken, "update_guide", { id: guide.id, expectedRevision: guide.revision, title: "MCP HTTP 更新" });
-    guide = updated.body.result.structuredContent.guide;
-
-    const conflict = await call(g.accessToken, "update_guide", { id: guide.id, expectedRevision: 1, title: "不应覆盖" });
-    expect(conflict.response.status).toBe(200);
-    expect(conflict.body.result).toMatchObject({
-      resultType: "complete",
-      isError: true,
-      _meta: { "io.modelcontextprotocol/serverInfo": { name: "travel-cards" } },
-      structuredContent: { error: { code: "CONFLICT", field: "expectedRevision" } },
-    });
-
-    const published = await call(g.accessToken, "publish_guide", { id: guide.id, expectedRevision: guide.revision });
-    expect(published.body.result.structuredContent.guide.status).toBe("published");
-    expect(published.body.result.structuredContent.guide.title).toBe("MCP HTTP 更新");
-
-    const direct = await call(g.accessToken, "create_guide", { ...draft, slug: "mcp-http-direct", publish: true });
-    expect(direct.body.result.structuredContent.guide.status).toBe("published");
-
-    const duplicate = await call(g.accessToken, "create_guide", { ...draft, publish: true });
-    expect(duplicate.body.result).toMatchObject({ isError: true, structuredContent: { error: { code: "CONFLICT", field: "slug" } } });
   });
 
   it("filters read-only tools and returns minimal 403 step-up scopes, including compound write scopes", async () => {

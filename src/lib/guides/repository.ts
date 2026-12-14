@@ -1,71 +1,10 @@
 import mongoose, { Schema } from "mongoose";
 import { connectDb } from "@/lib/db";
 import {
-  guideSchema,
   toGuideSummary,
   type Guide,
   type GuideSummary,
 } from "./schema";
-
-const itemMongooseSchema = new Schema(
-  {
-    time: String,
-    place: { type: String, required: true },
-    description: { type: String, required: true },
-    tips: String,
-  },
-  { _id: false }
-);
-
-const itineraryMongooseSchema = new Schema(
-  {
-    day: { type: Number, required: true },
-    title: { type: String, required: true },
-    dayIntro: String,
-    items: { type: [itemMongooseSchema], default: [] },
-  },
-  { _id: false }
-);
-
-const sectionMongooseSchema = new Schema(
-  {
-    kind: {
-      type: String,
-      enum: ["transport", "stay", "food", "budget", "safety", "other"],
-      required: true,
-    },
-    title: { type: String, required: true },
-    body: { type: String, required: true },
-  },
-  { _id: false }
-);
-
-const sourceMongooseSchema = new Schema(
-  {
-    title: { type: String, required: true },
-    url: { type: String, required: true },
-    accessedAt: { type: Date, required: true },
-    citedText: String,
-  },
-  { _id: false }
-);
-
-const attachmentMongooseSchema = new Schema(
-  {
-    id: { type: String, required: true },
-    name: { type: String, required: true },
-    type: {
-      type: String,
-      enum: ["gpx", "kml", "pdf", "other"],
-      required: true,
-    },
-    size: { type: Number, required: true },
-    objectKey: { type: String, required: true },
-    publicUrl: { type: String, required: true },
-    description: String,
-  },
-  { _id: false }
-);
 
 const guideMongooseSchema = new Schema(
   {
@@ -74,15 +13,12 @@ const guideMongooseSchema = new Schema(
     destination: { type: String, default: "" },
     excerpt: { type: String, default: "" },
     days: { type: Number, default: 1 },
-    coverImage: {
-      objectKey: String, publicUrl: String, alt: String, _id: false,
-      variants: { type: [new Schema({ objectKey: String, publicUrl: String, width: Number, height: Number }, { _id: false })], default: undefined },
-    },
-    itinerary: { type: [itineraryMongooseSchema], default: [] },
-    sections: { type: [sectionMongooseSchema], default: [] },
-    sources: { type: [sourceMongooseSchema], default: [] },
-    attachments: { type: [attachmentMongooseSchema], default: [] },
-    status: { type: String, enum: ["draft", "published"], default: "draft" },
+    coverImage: Schema.Types.Mixed,
+    itinerary: { type: [Schema.Types.Mixed], default: [] },
+    sections: { type: [Schema.Types.Mixed], default: [] },
+    sources: { type: [Schema.Types.Mixed], default: [] },
+    attachments: { type: [Schema.Types.Mixed], default: [] },
+    status: { type: String, default: "draft" },
     revision: { type: Number, default: 1 },
     publishedAt: Date,
     slugLocked: { type: Boolean, default: false, select: false },
@@ -111,25 +47,45 @@ async function ready() {
   await GuideModel.init();
 }
 
+type RawGuide = Omit<Guide, "id" | "publishedAt" | "createdAt" | "updatedAt" | "sources"> & {
+  _id: unknown;
+  publishedAt?: Date | string;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+  sources?: Array<Omit<Guide["sources"][number], "accessedAt"> & { accessedAt: Date | string }>;
+};
+
 function serialized(record: Record<string, unknown>): Guide {
-  return guideSchema.parse({
-    ...record,
-    id: String(record._id),
-    _id: undefined,
-    createdAt: new Date(record.createdAt as Date).toISOString(),
-    updatedAt: new Date(record.updatedAt as Date).toISOString(),
-    publishedAt: record.publishedAt
-      ? new Date(record.publishedAt as Date).toISOString()
-      : undefined,
-    sources: Array.isArray(record.sources)
-      ? record.sources.map((source) => ({
-          ...(source as Record<string, unknown>),
-          accessedAt: new Date(
-            (source as Record<string, unknown>).accessedAt as Date
-          ).toISOString(),
-        }))
-      : [],
-  });
+  const doc = record as unknown as RawGuide;
+  const cover = doc.coverImage?.objectKey
+    ? {
+        objectKey: doc.coverImage.objectKey,
+        publicUrl: doc.coverImage.publicUrl,
+        alt: doc.coverImage.alt ?? "",
+        ...(doc.coverImage.variants?.length ? { variants: doc.coverImage.variants } : {}),
+      }
+    : undefined;
+  return {
+    id: String(doc._id),
+    title: doc.title ?? "",
+    ...(doc.slug ? { slug: doc.slug } : {}),
+    destination: doc.destination ?? "",
+    excerpt: doc.excerpt ?? "",
+    days: doc.days ?? 1,
+    ...(cover ? { coverImage: cover } : {}),
+    itinerary: doc.itinerary ?? [],
+    sections: doc.sections ?? [],
+    sources: (doc.sources ?? []).map((source) => ({
+      ...source,
+      accessedAt: new Date(source.accessedAt).toISOString(),
+    })),
+    attachments: doc.attachments ?? [],
+    status: doc.status,
+    revision: doc.revision,
+    publishedAt: doc.publishedAt ? new Date(doc.publishedAt).toISOString() : undefined,
+    createdAt: new Date(doc.createdAt).toISOString(),
+    updatedAt: new Date(doc.updatedAt).toISOString(),
+  };
 }
 
 function serializedSummary(record: Record<string, unknown>): GuideSummary {
@@ -150,9 +106,21 @@ function searchFilter(q: string | undefined) {
   return [{ title: regex }, { destination: regex }, { excerpt: regex }];
 }
 
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(stripUndefined) as T;
+  if (value && typeof value === "object" && !(value instanceof Date)) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, entry]) => entry !== undefined)
+        .map(([key, entry]) => [key, stripUndefined(entry)]),
+    ) as T;
+  }
+  return value;
+}
+
 export async function insertGuide(values: Record<string, unknown>): Promise<Guide> {
   await ready();
-  const record = await GuideModel.create(values);
+  const record = await GuideModel.create(stripUndefined(values));
   return serialized(record.toObject() as Record<string, unknown>);
 }
 
@@ -242,11 +210,11 @@ export async function updateGuideRecord(
   const record = await GuideModel.findOneAndUpdate(
     { _id, revision: expectedRevision },
     {
-      $set: setValues,
+      $set: stripUndefined(setValues),
       ...(Object.keys(unsetValues).length ? { $unset: unsetValues } : {}),
       $inc: { revision: 1 },
     },
-    { returnDocument: "after", runValidators: true }
+    { returnDocument: "after" }
   ).lean();
   return record ? serialized(record as Record<string, unknown>) : null;
 }
@@ -264,7 +232,7 @@ export async function setGuidePublished(
       $set: { status: "published", publishedAt: new Date(), slugLocked: true },
       $inc: { revision: 1 },
     },
-    { returnDocument: "after", runValidators: true }
+    { returnDocument: "after" }
   ).lean();
   return record ? serialized(record as Record<string, unknown>) : null;
 }
@@ -287,7 +255,7 @@ export async function setGuideUnpublished(
       $unset: { publishedAt: 1 },
       $inc: { revision: 1 },
     },
-    { returnDocument: "after", runValidators: true }
+    { returnDocument: "after" }
   ).lean();
   return record ? serialized(record as Record<string, unknown>) : null;
 }
