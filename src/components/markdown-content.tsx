@@ -1,4 +1,7 @@
 import React from "react";
+import "./markdown-content.css";
+
+type LinkPolicy = "active" | "text";
 
 type InlineToken =
   | { type: "text"; value: string }
@@ -33,7 +36,7 @@ function tokenizeInlines(text: string): InlineToken[] {
   return tokens;
 }
 
-export function renderInlines(text: string): React.ReactNode {
+export function renderInlines(text: string, links: LinkPolicy = "active"): React.ReactNode {
   const tokens = tokenizeInlines(text);
   if (tokens.length === 0) return null;
   if (tokens.length === 1 && tokens[0].type === "text") return tokens[0].value;
@@ -43,10 +46,11 @@ export function renderInlines(text: string): React.ReactNode {
       case "text":
         return <span key={index}>{token.value}</span>;
       case "bold":
-        return <strong key={index}>{renderInlines(token.value)}</strong>;
+        return <strong key={index}>{renderInlines(token.value, links)}</strong>;
       case "code":
         return <code key={index} className="inline-code">{token.value}</code>;
       case "link":
+        if (links === "text") return <span key={index}>{token.text}（{token.url}）</span>;
         return (
           <a
             key={index}
@@ -83,7 +87,7 @@ function startsBlock(line: string): boolean {
   return !line.trim() || /^\s*(?:#{1,6}(?:\s|$)|[-*+]\s+|\d+[.)]\s+|>|`{3,}|~{3,})/.test(line);
 }
 
-function renderBlocks(lines: string[]): React.ReactNode[] {
+function renderBlocks(lines: string[], inline: (text: string) => React.ReactNode): React.ReactNode[] {
   const elements: React.ReactNode[] = [];
   let i = 0;
 
@@ -108,7 +112,7 @@ function renderBlocks(lines: string[]): React.ReactNode[] {
               <tr>
                 {header.headers.map((h, colIdx) => (
                   <th key={colIdx} style={{ textAlign: header.alignments[colIdx] }}>
-                    {renderInlines(h)}
+                    {inline(h)}
                   </th>
                 ))}
               </tr>
@@ -118,7 +122,7 @@ function renderBlocks(lines: string[]): React.ReactNode[] {
                 <tr key={rowIdx}>
                   {header.headers.map((_, colIdx) => (
                     <td key={colIdx} style={{ textAlign: header.alignments[colIdx] }}>
-                      {renderInlines(row[colIdx] ?? "")}
+                      {inline(row[colIdx] ?? "")}
                     </td>
                   ))}
                 </tr>
@@ -135,7 +139,7 @@ function renderBlocks(lines: string[]): React.ReactNode[] {
     if (subheading) {
       elements.push(
         <h4 className="markdown-h4" key={`h4-${elements.length}`}>
-          {renderInlines(subheading[1])}
+          {inline(subheading[1])}
         </h4>
       );
       i++;
@@ -159,7 +163,7 @@ function renderBlocks(lines: string[]): React.ReactNode[] {
               key={itemIdx}
               className={`markdown-li ${item.indent >= 2 ? "nested-li" : ""}`}
             >
-              {renderInlines(item.text)}
+              {inline(item.text)}
             </li>
           ))}
         </ul>
@@ -184,7 +188,7 @@ function renderBlocks(lines: string[]): React.ReactNode[] {
               key={itemIdx}
               className={`markdown-li ${item.indent >= 2 ? "nested-li" : ""}`}
             >
-              {renderInlines(item.text)}
+              {inline(item.text)}
             </li>
           ))}
         </ol>
@@ -209,7 +213,7 @@ function renderBlocks(lines: string[]): React.ReactNode[] {
         <p className="markdown-p" key={`p-${elements.length}`}>
           {paraLines.map((pLine, pIdx) => (
             <React.Fragment key={pIdx}>
-              {renderInlines(pLine)}
+              {inline(pLine)}
               {pIdx < paraLines.length - 1 && <br />}
             </React.Fragment>
           ))}
@@ -221,7 +225,12 @@ function renderBlocks(lines: string[]): React.ReactNode[] {
   return elements;
 }
 
-export function MarkdownContent({ content, className = "" }: { content: string; className?: string }) {
+export function MarkdownContent({ content, className = "", links = "active" }: {
+  content: string;
+  className?: string;
+  links?: LinkPolicy;
+}) {
+  const inline = (text: string) => renderInlines(text, links);
   if (!content || !content.trim()) return null;
 
   const lines = content.replace(/\r\n/g, "\n").split("\n");
@@ -253,15 +262,15 @@ export function MarkdownContent({ content, className = "" }: { content: string; 
       {sections.map((sec, idx) => {
         if (!sec.title) {
           // Introductory text before the first group
-          return <div key={`intro-${idx}`}>{renderBlocks(sec.lines)}</div>;
+          return <div key={`intro-${idx}`}>{renderBlocks(sec.lines, inline)}</div>;
         }
         return (
           <details className="sub-section-accordion" open={idx === firstGroup} key={`sec-${idx}`}>
             <summary className="sub-section-summary">
-              <span className="summary-title">{renderInlines(sec.title)}</span>
+              <span className="summary-title">{inline(sec.title)}</span>
               <span className="accordion-chevron" aria-hidden="true">▾</span>
             </summary>
-            <div className="sub-section-content">{renderBlocks(sec.lines)}</div>
+            <div className="sub-section-content">{renderBlocks(sec.lines, inline)}</div>
           </details>
         );
       })}

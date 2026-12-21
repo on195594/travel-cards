@@ -3,10 +3,10 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import type { Guide, GuideAttachment, GuideCandidate, GuideDraftInput, ImageUpload } from "@/lib/guides/schema";
+import type { Guide, GuideAttachment, GuideDraftInput, ImageUpload } from "@/lib/guides/schema";
 import { AiAssistant } from "./editor/ai-assistant";
 import { AttachmentFields } from "./editor/attachment-fields";
-import { blankDraft, contentOf, mergeSavedSnapshot, resizeGuideDays } from "./editor/draft";
+import { adoptCandidate, blankDraft, contentOf, mergeSavedSnapshot, resizeGuideDays, type CandidateReview } from "./editor/draft";
 import { EditorPreview } from "./editor/editor-preview";
 import { ItineraryFields } from "./editor/itinerary-fields";
 import { requestJson } from "./editor/request";
@@ -48,8 +48,14 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     setDraft((current) => ({ ...current, [key]: value }));
   }
 
-  function setDays(days: number) {
-    setDraft(resizeGuideDays(draft, days));
+  function commitDays() {
+    if (daysInput === null) return draft;
+    const days = Number(daysInput);
+    const next = resizeGuideDays(draft, days);
+    setDaysInput(null);
+    setDraft(next);
+    // Invalid input or a cancelled reduction must not start a request with the old value.
+    return next.days === days ? next : undefined;
   }
 
   function beginOperation() {
@@ -202,9 +208,12 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
     });
   }
 
-  function adoptCandidate(candidate: GuideCandidate) {
+  function handleAdopt(review: CandidateReview) {
     if (isSubmittingRef.current) return false;
-    setDraft((current) => ({ ...current, ...candidate, slug: current.slug, coverImage: current.coverImage }));
+    const next = adoptCandidate(review, draft, daysInput);
+    if (!next) return false;
+    setDaysInput(null);
+    setDraft(next);
     setMessage({ kind: "success", text: "候选内容已复制到编辑器，尚未保存。" });
     return true;
   }
@@ -262,7 +271,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
               <label>目的地<input value={draft.destination} onChange={(event) => field("destination", event.target.value)} /></label>
               <label>天数<input type="number" min="1" max="365" value={daysInput ?? draft.days}
                 onChange={(event) => setDaysInput(event.target.value)}
-                onBlur={(event) => { setDays(Number(event.target.value)); setDaysInput(null); }}
+                onBlur={commitDays}
                 onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}
               /></label>
               <label className="wide">简介<textarea value={draft.excerpt} onChange={(event) => field("excerpt", event.target.value)} /></label>
@@ -273,8 +282,9 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
             draft={draft}
             busy={busy}
             operate={operate}
-            onError={(text) => setMessage({ kind: "error", text })}
-            onAdopt={adoptCandidate}
+            daysInput={daysInput}
+            commitDays={commitDays}
+            onAdopt={handleAdopt}
           />
 
           <section>

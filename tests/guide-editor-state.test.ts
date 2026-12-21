@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Guide, GuideDraftInput } from "@/lib/guides/schema";
-import { localDateTime, mergeSavedSnapshot, resizeGuideDays, utcDateTime } from "@/components/editor/draft";
+import { compareCandidate } from "@/components/editor/candidate-diff";
+import { adoptCandidate, aiContentOf, blankDraft, candidateConflicts, localDateTime, mergeSavedSnapshot, resizeGuideDays, utcDateTime } from "@/components/editor/draft";
 import { requestJson } from "@/components/editor/request";
 import { guideDraftInputSchema } from "@/lib/guides/schema";
 
@@ -80,6 +81,84 @@ describe("guide day changes", () => {
     for (const days of [3, 0, 366, 1.5, NaN]) expect(resizeGuideDays(current, days)).toBe(current);
     expect(resizeGuideDays(current, 1).itinerary).toEqual(draft("行程").itinerary);
     expect(confirm).not.toHaveBeenCalled();
+  });
+});
+
+describe("AI candidate review", () => {
+  const source = { title: "车站", url: "https://example.org", accessedAt: "2026-10-01T00:00:00Z", citedText: "进站" };
+  const first = draft("行程").itinerary[0];
+  const third = { day: 3, title: "回到西湖", dayIntro: "半日慢行", items: [...first.items, ...first.items] };
+  const local = { ...draft("未保存的标题"), days: 3, itinerary: [third, first], sources: [source] };
+  const baseline = aiContentOf(local);
+  const review = { baseline, candidate: { ...baseline, title: "新标题" } };
+
+  it("shows a first generation without treating placeholder days as lost content", () => {
+    const diff = compareCandidate({ baseline: aiContentOf(blankDraft), candidate: { ...baseline, itinerary: [third] } });
+    expect(diff.fresh).toBe(true);
+    expect(diff.days.map(item => item.change)).toEqual(["新增"]);
+  });
+
+  it("blocks later input, including pending days, source time and order, but allows undo", () => {
+    const current = { ...local, excerpt: "新输入", itinerary: [first, third], sources: [{ ...source, accessedAt: "" }] };
+    expect(candidateConflicts(baseline, current, "4")).toEqual(["excerpt", "days", "itinerary", "sources"]);
+    expect(adoptCandidate(review, current, null)).toBeUndefined();
+    expect(adoptCandidate(review, local, "")).toBeUndefined();
+    expect(adoptCandidate(review, structuredClone(local), null)?.title).toBe("新标题");
+  });
+
+  it("treats omitted and cleared optional text alike only in the displayed diff", () => {
+    const { title, url, accessedAt } = source;
+    const original = { ...baseline, itinerary: [first], sources: [{ title, url, accessedAt }] };
+    const cleared = {
+      ...local,
+      itinerary: [{ ...first, dayIntro: "", items: [{ ...first.items[0], time: "", tips: "" }] }],
+      sources: [{ ...source, citedText: "" }],
+    };
+    const diff = compareCandidate({ baseline: aiContentOf(cleared), candidate: original });
+    expect(diff.days[0].change).toBe("未改");
+    expect(diff.sources.before[0].change).toBe("未改");
+    expect(candidateConflicts(original, cleared, null)).toEqual(["itinerary", "sources"]);
+  });
+
+  it("keeps the latest fields outside the candidate projection", () => {
+    const assets = {
+      slug: "new-slug",
+      coverImage: { objectKey: "cover", publicUrl: "https://example.org/cover", alt: "湖" },
+      attachments: [{ id: "1", name: "路线", type: "pdf" as const, objectKey: "route", size: 1, publicUrl: "https://example.org/route" }],
+    };
+    const result = adoptCandidate(review, { ...local, ...assets }, null);
+    expect(result).toEqual({ ...review.candidate, ...assets });
+    expect(aiContentOf({ ...local, ...assets })).toEqual(baseline);
+  });
+
+  it("matches sparse days by number and shows lost days, repeated topics and cleared sources", () => {
+    const station = { kind: "transport" as const, title: "车站", body: "南站" };
+    const bus = { ...station, title: "公交", body: "步行" };
+    const fifth = { day: 5, title: "返程", items: [] };
+    const diff = compareCandidate({
+      baseline: { ...baseline, days: 5, itinerary: [third, first, fifth], sections: [station, bus] },
+      candidate: { ...baseline, itinerary: [first, { ...third, dayIntro: "上午出发" }], sections: [station, { ...bus, body: "乘车" }], sources: [] },
+    });
+    expect(diff.days.map(({ day, change }) => [day, change])).toEqual([[1, "未改"], [3, "修改"], [5, "移除"]]);
+    expect(diff.days[1].after?.items).toHaveLength(2);
+    expect(diff.days[2].before).toEqual(fifth);
+    expect(diff.sections.before.map(item => item.change)).toEqual(["未改", "修改"]);
+    expect(diff.sources.before[0].change).toBe("移除");
+    expect(diff.sources.after).toEqual([]);
+  });
+
+  it("does not infer renames or collapse repeated citations, and ignores only access time for display", () => {
+    const station = { kind: "transport" as const, title: "车站", body: "南站" };
+    const later = { ...source, accessedAt: "2026-10-02T00:00:00Z" };
+    const diff = compareCandidate({
+      baseline: { ...baseline, sections: [station], sources: [source, source, { ...source, citedText: "出站" }] },
+      candidate: { ...baseline, sections: [{ ...station, title: "换乘" }], sources: [{ ...later, citedText: "出站" }, later] },
+    });
+    expect(diff.sections.before[0].change).toBe("移除");
+    expect(diff.sections.after[0].change).toBe("新增");
+    expect(diff.sources.before.map(item => item.change)).toEqual(["未改", "移除", "未改"]);
+    expect(diff.sources.after.map(item => item.change)).toEqual(["未改", "未改"]);
+    expect(diff.sources.after[1].value.accessedAt).toBe(later.accessedAt);
   });
 });
 

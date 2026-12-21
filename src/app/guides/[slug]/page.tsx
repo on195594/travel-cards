@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { AtlasGridArt } from "@/components/atlas-grid-art";
 import { CopyLink } from "@/components/copy-link";
+import { ItineraryReader } from "@/components/itinerary-reader";
 import { MarkdownContent } from "@/components/markdown-content";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
@@ -160,16 +161,30 @@ export default async function GuidePage({ params }: Props) {
         <article className="container article">
           <section className="itinerary-section" id="itinerary" aria-labelledby="itinerary-title">
             <h2 className="article-title" id="itinerary-title">逐日行程</h2>
-            {guide.itinerary.map((day) => {
-              const dayDisplayTitle = getDayDisplayTitle(day.title, day.day) || day.title;
-              return (
-                <div className="guide-row day-row" id={`day-${day.day}`} key={day.day}>
+            {guide.itinerary.length > 1 && (
+              <details className="route-index">
+                <summary>行程速览</summary>
+                {guide.itinerary.map(day => (
+                  <a className="guide-row route-link" key={day.day} href={`#day-${day.day}`}>
+                    <span className="row-aside">第 {day.day} 天</span>
+                    <span className="row-main">
+                      <strong>{getDayDisplayTitle(day.title, day.day) || day.title}</strong>
+                      {day.items.length > 0 && <span>{day.items.map(item => item.place).join(" · ")}</span>}
+                    </span>
+                  </a>
+                ))}
+              </details>
+            )}
+            <ItineraryReader days={guide.itinerary.map(day => ({
+              day: day.day,
+              content: (
+                <>
                   <div className="row-aside">
                     <span className="day-number">第 {day.day} 天</span>
                     {day.items.length > 0 && <span className="row-aside-meta">{day.items.length} 个地点</span>}
                   </div>
                   <div className="row-main">
-                    <h3 className="day-title">{dayDisplayTitle}</h3>
+                    <h3 className="day-title">{getDayDisplayTitle(day.title, day.day) || day.title}</h3>
                     {day.dayIntro && <p className="day-intro">{day.dayIntro}</p>}
                     <ol className="timeline-list">
                       {day.items.map((item, index) => (
@@ -184,9 +199,9 @@ export default async function GuidePage({ params }: Props) {
                       ))}
                     </ol>
                   </div>
-                </div>
-              );
-            })}
+                </>
+              ),
+            }))} />
           </section>
 
           {guide.sections.map((section, index) => {

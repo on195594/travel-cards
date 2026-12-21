@@ -26,6 +26,7 @@ Travel Cards 是人和 AI 一起维护的中文旅行攻略工作台，把对话
 2. 按能力授权：能制作、发布，不代表能删除或管理系统。外部 AI 不能删除、撤回或改配置；删除能力只有管理员和受信任的自动化 Token 才有。
 3. 区分建议与执行：内置助手只给候选，需要采纳；外部 AI 获得授权后可以执行，但仍须遵守客户端自身的写入确认。
 4. 可追溯：服务端校验输入，revision 冲突保护和操作审计不能被绕过，来源附在内容上。
+5. 按任务组织信息：管理员先看清会替换什么，读者既能纵览全程，也能查具体一天。界面取舍以能否完成任务为准，不为展示变化制造另一份攻略。
 
 ## Brand Commitments
 
@@ -33,4 +34,4 @@ Travel Cards 是人和 AI 一起维护的中文旅行攻略工作台，把对话
 
 ## References
 
-契约见 [SPEC](./SPEC.md)，运行状态见 [README](./README.md)，接入进展见[接入路线图](./docs/roadmaps/ai-client-integration.md)。
+契约见 [SPEC](./SPEC.md)，运行状态见 [README](./README.md)，接入进展见[接入路线图](./docs/roadmaps/ai-client-integration.md)，界面演进见[自适应界面方案](./docs/roadmaps/adaptive-ui.md)。

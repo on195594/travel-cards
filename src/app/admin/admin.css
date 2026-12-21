@@ -147,17 +147,48 @@
   font-weight: 800;
   cursor: pointer;
 }
-.ai-assistant summary span {
+.ai-assistant > summary > span {
   display: block;
   color: var(--muted);
   font-size: var(--text-sm);
   font-weight: 400;
 }
-.ai-assistant .panel {
-  margin-top: 1rem;
-  padding: 1rem;
-  box-shadow: none;
+.ai-assistant > .form-grid { row-gap: 0.25rem; }
+.ai-result {
+  margin-top: 1.5rem;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
 }
+.ai-result h3, .ai-result h4 { margin: 1.25rem 0 0.5rem; font-size: var(--text-md); }
+.ai-result h3 { font-family: var(--font-serif); font-size: var(--text-lg); }
+.ai-result > details { border-top: 1px solid var(--border); }
+.ai-result > details > summary:hover, .review-source summary:hover { color: var(--accent); }
+.ai-result > p { margin-block: 0.5rem; }
+.ai-result .actions { margin-block: 1.25rem 0.5rem; }
+.review-loss { color: var(--danger-ink); font-weight: 700; }
+.review-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 1rem;
+  background: var(--surface);
+  white-space: pre-wrap;
+}
+.review-pair > div { padding: 0.85rem; min-width: 0; }
+.review-pair > div:only-child { grid-column: 1 / -1; }
+.review-pair > div + div { border-left: 1px solid var(--border); }
+.review-label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.review-pair > :last-child .review-label, .review-source a { color: var(--accent); }
+.review-pair ol { list-style: decimal; padding-left: 1.25rem; margin-bottom: 0; }
+.review-pair p, .review-source p { margin: 0.3rem 0 0.7rem; }
+.review-entry + .review-entry { border-top: 1px solid var(--border); padding-top: 0.7rem; }
+.review-entry > .hint { display: block; }
+.review-source { padding-bottom: 0.5rem; }
+.review-source summary { font-weight: 700; }
 
 .form-grid, .item-grid {
   display: grid;
@@ -241,7 +272,7 @@
 .attachment-remove { margin-top: 1.65rem; }
 
 @media (max-width: 1020px) {
-  .editor-layout { grid-template-columns: 1fr; }
+  .editor-layout { grid-template-columns: minmax(0, 1fr); }
   .preview { position: static; max-height: none; }
 }
 
@@ -250,7 +281,8 @@
     align-items: flex-start;
     flex-direction: column;
   }
-  .form-grid, .item-grid { grid-template-columns: 1fr; }
+  .form-grid, .item-grid, .review-pair { grid-template-columns: minmax(0, 1fr); }
+  .review-pair > div + div { border-left: 0; border-top: 1px solid var(--border); }
   .wide { grid-column: auto; }
   .attachment-remove { margin-top: 0; }
   .admin { padding-block: 1.5rem 3rem; }

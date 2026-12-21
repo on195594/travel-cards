@@ -5,10 +5,12 @@
 ## 当前状态
 
 - 生产：<https://travel.keyi.win>，运行 `9b0c28d`（精简内部冗余校验、客户端响应守卫与重复测试，保留外部契约与安全边界），OAuth 启用。回退：`npm run deploy -- e6b6bf8 --skip-tests`，本机保留旧镜像 `travel-cards:git-<提交>`。
-- 已实现：攻略 CRUD、发布与撤回，R2 封面和附件，应用内 Gemini 候选助手，`/mcp` 七个工具，以及 OAuth 管理员同意与撤销。
+- 已实现：攻略 CRUD、发布与撤回，R2 封面和附件，应用内 Gemini 候选审核与本地输入保护、问答列表和表格，公开路书的行程速览与单日随行，`/mcp` 七个工具，以及 OAuth 管理员同意与撤销。
 - 待做：在 Gemini 网页／手机端复验 `/mcp`（Gemini 仍用 2025 版握手，由无状态回退服务）。
 
 文档：[SPEC](./SPEC.md)（契约）、[PRODUCT](./PRODUCT.md)、[AGENTS](./AGENTS.md)、[docs 导航](./docs/README.md)（含源码目录）。
+
+[自适应界面方案](./docs/roadmaps/adaptive-ui.md)：P0、P1 的设计、验收与回退；P2 尚未实施。
 
 ## 本地配置
 

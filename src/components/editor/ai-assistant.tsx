@@ -1,50 +1,33 @@
 "use client";
 
-import { useState } from "react";
-import type { GuideAnswer, GuideCandidate, GuideDraftInput, SourceRef } from "@/lib/guides/schema";
+import { useRef, useState } from "react";
+import type { AiResult } from "@/lib/ai/schemas";
+import type { GuideAnswer, GuideCandidate, GuideDraftInput } from "@/lib/guides/schema";
+import { MarkdownContent } from "../markdown-content";
+import { CandidateComparison, SourceDetails } from "./candidate-comparison";
+import { aiContentOf, candidateConflicts, candidateLabels, type CandidateReview } from "./draft";
 import { requestJson } from "./request";
 
-type AiResponse = { result: { kind: "clarification"; questions: string[] } | { kind: "candidate"; data: GuideCandidate | GuideAnswer } };
-
-function aiContentOf(guide: GuideDraftInput): GuideCandidate {
-  return {
-    title: guide.title,
-    destination: guide.destination,
-    excerpt: guide.excerpt,
-    days: guide.days,
-    itinerary: guide.itinerary,
-    sections: guide.sections,
-    sources: guide.sources,
-  };
-}
-
-function AiSources({ sources }: { sources: SourceRef[] }) {
-  if (!sources.length) return null;
-  return (
-    <ul>
-      {sources.map((source) => (
-        <li key={`${source.url}-${source.accessedAt}`}>
-          <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
-          {" · "}<time dateTime={source.accessedAt}>{new Date(source.accessedAt).toLocaleString("zh-CN")}</time>
-          {source.citedText && <p>{source.citedText}</p>}
-        </li>
-      ))}
-    </ul>
-  );
-}
+type AssistantResult =
+  | Extract<AiResult<never>, { kind: "clarification" }>
+  | { kind: "error"; message: string }
+  | { kind: "answer"; answer: GuideAnswer }
+  | { kind: "review"; review: CandidateReview };
 
 type Props = {
   draft: GuideDraftInput;
+  daysInput: string | null;
+  commitDays: () => GuideDraftInput | undefined;
   busy: boolean;
   operate: (task: () => Promise<void>) => Promise<void>;
-  onError: (text: string) => void;
-  onAdopt: (candidate: GuideCandidate) => boolean;
+  onAdopt: (review: CandidateReview) => boolean;
 };
 
-export function AiAssistant({ draft, busy, operate, onError, onAdopt }: Props) {
-  const [candidate, setCandidate] = useState<GuideCandidate>();
-  const [answer, setAnswer] = useState<GuideAnswer>();
-  const [questions, setQuestions] = useState<string[]>([]);
+export function AiAssistant({ draft, daysInput, commitDays, busy, operate, onAdopt }: Props) {
+  const summaryRef = useRef<HTMLElement>(null);
+  const [result, setResult] = useState<AssistantResult>();
+  const review = result?.kind === "review" ? result.review : undefined;
+  const conflicts = review ? candidateConflicts(review.baseline, draft, daysInput) : [];
   const [travelTime, setTravelTime] = useState("");
   const [budget, setBudget] = useState("");
   const [travelers, setTravelers] = useState("");
@@ -52,39 +35,43 @@ export function AiAssistant({ draft, busy, operate, onError, onAdopt }: Props) {
   const [instruction, setInstruction] = useState("");
   const [question, setQuestion] = useState("");
 
-  function runAi(action: "generate" | "revise" | "answer", body: unknown) {
+  function closeReview() {
+    setResult(undefined);
+    summaryRef.current?.focus();
+  }
+
+  function runAi(action: "generate" | "revise" | "answer", body: object) {
+    const current = commitDays();
+    if (!current) return;
+    const baseline = aiContentOf(current);
     return operate(async () => {
-      setQuestions([]);
-      const result = await requestJson<AiResponse>(`/api/ai/${action}`, {
+      setResult(undefined);
+      const response = await requestJson<{ result: AiResult<GuideCandidate | GuideAnswer> }>(`/api/ai/${action}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(action === "generate"
+          ? { destination: baseline.destination || undefined, days: baseline.days, ...body }
+          : { existingGuide: baseline, ...body }),
       }, 60_000);
-      if (result.kind === "error") {
-        onError(result.message);
+      if (response.kind === "error") {
+        setResult(response);
         return;
       }
-      if (result.data.result.kind === "clarification") {
-        setQuestions(result.data.result.questions);
-        setCandidate(undefined);
-        setAnswer(undefined);
-        return;
-      }
-      if (action === "answer") {
-        setAnswer(result.data.result.data as GuideAnswer);
-        setCandidate(undefined);
-      } else {
-        setCandidate(result.data.result.data as GuideCandidate);
-        setAnswer(undefined);
-      }
+      const { result } = response.data;
+      if (result.kind === "clarification") setResult(result);
+      else if ("answer" in result.data) setResult({ kind: "answer", answer: result.data });
+      else setResult({ kind: "review", review: { baseline, candidate: result.data } });
     });
   }
 
   return (
     <details className="ai-assistant">
-      <summary>AI 旅行助手<span>生成草稿、调整行程与问答</span></summary>
+      <summary ref={summaryRef}>AI 旅行助手<span>生成草稿、调整行程与问答</span></summary>
       <p className="hint">AI 只生成候选内容，不会自动保存或发布。</p>
-      <div className="form-grid">
+      <div className="form-grid" onMouseDown={event => {
+        // Let the click settle pending days once, so cancelling the resize also cancels the request.
+        if (daysInput !== null && event.target instanceof HTMLButtonElement) event.preventDefault();
+      }}>
         <label>出行日期或季节<input value={travelTime} onChange={(event) => setTravelTime(event.target.value)} /></label>
         <label>预算<input value={budget} onChange={(event) => setBudget(event.target.value)} /></label>
         <label>同行人群<input value={travelers} onChange={(event) => setTravelers(event.target.value)} /></label>
@@ -94,8 +81,6 @@ export function AiAssistant({ draft, busy, operate, onError, onAdopt }: Props) {
           disabled={busy}
           onClick={() =>
             runAi("generate", {
-              destination: draft.destination || undefined,
-              days: draft.days,
               travelDateOrSeason: travelTime || undefined,
               budget: budget || undefined,
               travelers: travelers || undefined,
@@ -109,7 +94,7 @@ export function AiAssistant({ draft, busy, operate, onError, onAdopt }: Props) {
         <button
           type="button"
           disabled={busy || !instruction.trim()}
-          onClick={() => runAi("revise", { existingGuide: aiContentOf(draft), instruction })}
+          onClick={() => runAi("revise", { instruction })}
         >
           生成调整候选
         </button>
@@ -117,32 +102,41 @@ export function AiAssistant({ draft, busy, operate, onError, onAdopt }: Props) {
         <button
           type="button"
           disabled={busy || !question.trim()}
-          onClick={() => runAi("answer", { existingGuide: aiContentOf(draft), question })}
+          onClick={() => runAi("answer", { question })}
         >
           询问 AI
         </button>
       </div>
-      {questions.length > 0 && (
+      {result?.kind === "error" && <p className="error preline" role="alert">{result.message}</p>}
+      {result?.kind === "clarification" && (
         <div role="status">
           <strong>还需要：</strong>
-          <ul>{questions.map((item) => <li key={item}>{item}</li>)}</ul>
+          <ul>{result.questions.map((item, index) => <li key={index}>{item}</li>)}</ul>
         </div>
       )}
-      {candidate && (
-        <div className="panel">
-          <h3>AI 候选：{candidate.title}</h3>
-          <p>{candidate.destination} · {candidate.days} 天</p>
-          <p>{candidate.excerpt}</p>
-          <p>{candidate.sources.length ? `含 ${candidate.sources.length} 个联网来源` : "未取得联网来源，请人工复核"}</p>
-          <AiSources sources={candidate.sources} />
-          <button type="button" disabled={busy} onClick={() => { if (onAdopt(candidate)) setCandidate(undefined); }}>采纳到编辑器（不保存）</button>
+      {review && (
+        <div className="ai-result">
+          <CandidateComparison review={review} />
+          {conflicts.length > 0 && (
+            <p className="error" role="status">
+              请求后已修改{conflicts.map(key => candidateLabels[key]).join("、")}，不能覆盖当前稿。请基于当前内容重新生成。
+            </p>
+          )}
+          <div className="actions">
+            <button type="button" disabled={busy || conflicts.length > 0}
+              onClick={() => { if (onAdopt(review)) closeReview(); }}>
+              采纳到编辑器（不保存）
+            </button>
+            <button type="button" className="secondary" onClick={closeReview}>放弃候选</button>
+          </div>
         </div>
       )}
-      {answer && (
-        <div className="panel">
+      {result?.kind === "answer" && (
+        <div className="ai-result">
           <h3>AI 回答</h3>
-          <p className="preline">{answer.answer}</p>
-          <AiSources sources={answer.sources} />
+          <MarkdownContent content={result.answer.answer} links="text" />
+          {result.answer.sources.length > 0 && <h4>参考来源</h4>}
+          {result.answer.sources.map((source, index) => <SourceDetails key={index} source={source} linked />)}
         </div>
       )}
     </details>

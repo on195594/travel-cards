@@ -1,4 +1,4 @@
-import { guideContent, type Guide, type GuideDraftInput } from "@/lib/guides/schema";
+import { guideContent, type Guide, type GuideCandidate, type GuideDraftInput } from "@/lib/guides/schema";
 
 export { guideContent as contentOf };
 
@@ -13,14 +13,52 @@ export const blankDraft: GuideDraftInput = {
   attachments: [],
 };
 
+// Editor updates are immutable, so this projection also freezes the request baseline in time.
+export function aiContentOf(guide: GuideDraftInput): GuideCandidate {
+  return {
+    title: guide.title,
+    destination: guide.destination,
+    excerpt: guide.excerpt,
+    days: guide.days,
+    itinerary: guide.itinerary,
+    sections: guide.sections,
+    sources: guide.sources,
+  };
+}
+
+export type CandidateReview = { baseline: GuideCandidate; candidate: GuideCandidate };
+
+export const candidateLabels = {
+  title: "标题", destination: "目的地", excerpt: "简介", days: "天数",
+  itinerary: "逐日行程", sections: "专题", sources: "来源",
+} satisfies Record<keyof GuideCandidate, string>;
+
+export function candidateConflicts(baseline: GuideCandidate, draft: GuideDraftInput, daysInput: string | null) {
+  const current = aiContentOf(draft);
+  const fields = Object.keys(current) as (keyof GuideCandidate)[];
+  return fields.filter(key =>
+    (key === "days" && daysInput !== null && Number(daysInput) !== draft.days)
+    || (baseline[key] !== current[key] && JSON.stringify(baseline[key]) !== JSON.stringify(current[key]))
+  );
+}
+
+export function adoptCandidate(review: CandidateReview, draft: GuideDraftInput, daysInput: string | null) {
+  if (candidateConflicts(review.baseline, draft, daysInput).length) return;
+  return { ...draft, ...review.candidate };
+}
+
 export function replaceAt<T>(list: T[], index: number, patch: Partial<T>): T[] {
   return list.map((entry, inner) => inner === index ? { ...entry, ...patch } : entry);
 }
 
+export function hasDayContent(day: GuideCandidate["itinerary"][number]) {
+  return Boolean(day.title.trim() || day.dayIntro?.trim()
+    || day.items.some(item => Object.values(item).some(value => value?.trim())));
+}
+
 export function resizeGuideDays(current: GuideDraftInput, days: number): GuideDraftInput {
   if (!Number.isInteger(days) || days < 1 || days > 365 || days === current.days) return current;
-  const removesContent = current.itinerary.some((day) => day.day > days && (
-    day.title.trim() || day.items.some((item) => Object.values(item).some((value) => value?.trim()))));
+  const removesContent = current.itinerary.some(day => day.day > days && hasDayContent(day));
   if (removesContent && !window.confirm(`缩短为 ${days} 天会删除第 ${days + 1} 天及之后已填写的行程，确定继续？`)) return current;
   const byDay = new Map(current.itinerary.map((day) => [day.day, day]));
   return {

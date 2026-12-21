@@ -58,6 +58,17 @@ describe("MarkdownContent renderer", () => {
     expect(html).toContain('href="https://safe.example.com"');
   });
 
+  it("renders answer formatting without activating model links in any block or nested bold text", () => {
+    const link = "[售票](https://example.org/ticket)";
+    const answer = `普通回答 <script>bad()</script>\n## ${link}\n- **${link}**\n\n| ${link} | 金额 |\n| --- | --- |\n| ${link} | ¥20 |`;
+    const html = renderToString(<MarkdownContent content={answer} links="text" />);
+    expect(html).toContain("&lt;script&gt;bad()&lt;/script&gt;");
+    expect(html).toContain("<ul");
+    expect(html).toContain("<table");
+    expect(html.match(/https:\/\/example.org\/ticket/g)).toHaveLength(4);
+    expect(html).not.toContain("href=");
+  });
+
   it("handles unordered and ordered lists", () => {
     const markdown = `
 - 重点 1: **严防失温**
