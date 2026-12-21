@@ -12,7 +12,7 @@ import { getSiteOrigin } from "@/lib/env";
 import { formatFileSize } from "@/lib/format";
 import { imageSrcSet } from "@/lib/storage/image-srcset";
 import { getCachedPublishedGuide } from "@/lib/guides/public-cache";
-import { getDayDisplayTitle, getSectionId, sectionKindLabels } from "@/lib/guides/navigation";
+import { getDayDisplayTitle, sectionNavigation } from "@/lib/guides/navigation";
 import "./guide.css";
 
 export const dynamic = "force-dynamic";
@@ -52,7 +52,8 @@ export default async function GuidePage({ params }: Props) {
   const guide = await getGuide((await params).slug);
   if (!guide) notFound();
   const totalStops = guide.itinerary.reduce((sum, day) => sum + day.items.length, 0);
-  const hasAttachments = Boolean(guide.attachments && guide.attachments.length > 0);
+  const hasAttachments = guide.attachments.length > 0;
+  const sections = sectionNavigation(guide.sections);
   const totalNavTargets = guide.itinerary.length + guide.sections.length + (guide.sources.length > 0 ? 1 : 0) + (hasAttachments ? 1 : 0);
 
   const origin = getSiteOrigin();
@@ -141,17 +142,11 @@ export default async function GuidePage({ params }: Props) {
                   </a>
                 );
               })}
-              {guide.sections.map((section, index) => {
-                const sectionId = getSectionId(section.kind, index, guide.sections);
-                const kindLabel = sectionKindLabels[section.kind] ?? "实用建议";
-                const isKindUnique = guide.sections.filter((s) => s.kind === section.kind).length === 1;
-                const label = isKindUnique ? kindLabel : (section.title || kindLabel);
-                return (
-                  <a className="toc-link" key={sectionId} href={`#${sectionId}`} title={`${kindLabel}：${section.title}`}>
-                    {label}
-                  </a>
-                );
-              })}
+              {sections.map(({ id, label, kindLabel, section }) => (
+                <a className="toc-link" key={id} href={`#${id}`} title={`${kindLabel}：${section.title}`}>
+                  {label}
+                </a>
+              ))}
               {hasAttachments && <a className="toc-link" href="#attachments" title="路线文件与资料下载">路线与资料</a>}
               {guide.sources.length > 0 && <a className="toc-link" href="#sources" title="出行参考资料">参考资料</a>}
             </div>
@@ -204,18 +199,15 @@ export default async function GuidePage({ params }: Props) {
             }))} />
           </section>
 
-          {guide.sections.map((section, index) => {
-            const sectionId = getSectionId(section.kind, index, guide.sections);
-            return (
-              <section className="guide-row section-block" id={sectionId} key={`${section.kind}-${index}`}>
-                <div className="row-aside"><span className="row-aside-label">{sectionKindLabels[section.kind] ?? "实用建议"}</span></div>
-                <div className="row-main">
-                  <h2>{section.title}</h2>
-                  <MarkdownContent content={section.body} />
-                </div>
-              </section>
-            );
-          })}
+          {sections.map(({ id, kindLabel, section }) => (
+            <section className="guide-row section-block" id={id} key={id}>
+              <div className="row-aside"><span className="row-aside-label">{kindLabel}</span></div>
+              <div className="row-main">
+                <h2>{section.title}</h2>
+                <MarkdownContent content={section.body} />
+              </div>
+            </section>
+          ))}
 
           {hasAttachments && (
             <section className="guide-row section-block" id="attachments">

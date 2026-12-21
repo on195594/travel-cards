@@ -36,7 +36,7 @@ function tokenizeInlines(text: string): InlineToken[] {
   return tokens;
 }
 
-export function renderInlines(text: string, links: LinkPolicy = "active"): React.ReactNode {
+function renderInlines(text: string, links: LinkPolicy): React.ReactNode {
   const tokens = tokenizeInlines(text);
   if (tokens.length === 0) return null;
   if (tokens.length === 1 && tokens[0].type === "text") return tokens[0].value;
@@ -59,7 +59,7 @@ export function renderInlines(text: string, links: LinkPolicy = "active"): React
             target="_blank"
             rel="noopener noreferrer"
           >
-            {renderInlines(token.text)}
+            {renderInlines(token.text, links)}
             <span aria-hidden="true" className="ext-icon">↗</span>
           </a>
         );
@@ -86,6 +86,8 @@ function tableHeader(lines: string[], index: number) {
 function startsBlock(line: string): boolean {
   return !line.trim() || /^\s*(?:#{1,6}(?:\s|$)|[-*+]\s+|\d+[.)]\s+|>|`{3,}|~{3,})/.test(line);
 }
+
+const listItem = /^(\s*)([-*]|\d+\.)\s+(.*)$/;
 
 function renderBlocks(lines: string[], inline: (text: string) => React.ReactNode): React.ReactNode[] {
   const elements: React.ReactNode[] = [];
@@ -146,90 +148,49 @@ function renderBlocks(lines: string[], inline: (text: string) => React.ReactNode
       continue;
     }
 
-    // Lists (unordered)
-    if (/^\s*[-*]\s+/.test(line)) {
-      const listItems: Array<{ indent: number; text: string }> = [];
-      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
-        const itemMatch = lines[i].match(/^(\s*)[-*]\s+(.+)$/);
-        if (itemMatch) {
-          listItems.push({ indent: itemMatch[1].length, text: itemMatch[2] });
+    let item = line.match(listItem);
+    if (item) {
+      const ordered = item[2].endsWith(".");
+      const List = ordered ? "ol" : "ul";
+      const items: React.ReactNode[] = [];
+      while (item && item[2].endsWith(".") === ordered) {
+        const [, indent, , text] = item;
+        if (text) {
+          items.push(
+            <li key={i} className={indent.length >= 2 ? "markdown-li nested-li" : "markdown-li"}>
+              {inline(text)}
+            </li>
+          );
         }
         i++;
+        item = lines[i]?.match(listItem);
       }
-      elements.push(
-        <ul className="markdown-ul" key={`ul-${elements.length}`}>
-          {listItems.map((item, itemIdx) => (
-            <li
-              key={itemIdx}
-              className={`markdown-li ${item.indent >= 2 ? "nested-li" : ""}`}
-            >
-              {inline(item.text)}
-            </li>
-          ))}
-        </ul>
-      );
+      elements.push(<List className={`markdown-${List}`} key={`list-${elements.length}`}>{items}</List>);
       continue;
     }
 
-    // Lists (ordered)
-    if (/^\s*\d+\.\s+/.test(line)) {
-      const listItems: Array<{ indent: number; text: string }> = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        const itemMatch = lines[i].match(/^(\s*)\d+\.\s+(.+)$/);
-        if (itemMatch) {
-          listItems.push({ indent: itemMatch[1].length, text: itemMatch[2] });
-        }
-        i++;
-      }
-      elements.push(
-        <ol className="markdown-ol" key={`ol-${elements.length}`}>
-          {listItems.map((item, itemIdx) => (
-            <li
-              key={itemIdx}
-              className={`markdown-li ${item.indent >= 2 ? "nested-li" : ""}`}
-            >
-              {inline(item.text)}
-            </li>
-          ))}
-        </ol>
-      );
-      continue;
+    // Unsupported block markers are literal lines. Always consume at least one.
+    const start = i;
+    i++;
+    if (!startsBlock(line)) {
+      while (i < lines.length && !startsBlock(lines[i]) && !tableHeader(lines, i)) i++;
     }
-
-    // Paragraph & Fallback (guaranteed to advance i by at least 1)
-    const paraLines: string[] = [];
-    while (i < lines.length && !startsBlock(lines[i]) && !tableHeader(lines, i)) {
-      paraLines.push(lines[i]);
-      i++;
-    }
-
-    if (paraLines.length === 0 && i < lines.length) {
-      paraLines.push(lines[i]);
-      i++;
-    }
-
-    if (paraLines.length > 0) {
-      elements.push(
-        <p className="markdown-p" key={`p-${elements.length}`}>
-          {paraLines.map((pLine, pIdx) => (
-            <React.Fragment key={pIdx}>
-              {inline(pLine)}
-              {pIdx < paraLines.length - 1 && <br />}
-            </React.Fragment>
-          ))}
-        </p>
-      );
-    }
+    elements.push(
+      <p className="markdown-p" key={`p-${start}`}>
+        {lines.slice(start, i).map((text, index) => (
+          <React.Fragment key={index}>
+            {index > 0 && <br />}
+            {inline(text)}
+          </React.Fragment>
+        ))}
+      </p>
+    );
   }
 
   return elements;
 }
 
-export function MarkdownContent({ content, className = "", links = "active" }: {
-  content: string;
-  className?: string;
-  links?: LinkPolicy;
-}) {
+export function MarkdownContent({ content, links = "active" }: { content: string; links?: LinkPolicy }) {
   const inline = (text: string) => renderInlines(text, links);
   if (!content || !content.trim()) return null;
 
@@ -258,7 +219,7 @@ export function MarkdownContent({ content, className = "", links = "active" }: {
 
   const firstGroup = sections.findIndex(section => section.title !== undefined);
   return (
-    <div className={`markdown-body ${className}`}>
+    <div className="markdown-body">
       {sections.map((sec, idx) => {
         if (!sec.title) {
           // Introductory text before the first group

@@ -2,7 +2,7 @@
 import type { GuideDraftInput } from "@/lib/guides/schema";
 
 export function EditorPreview({ draft }: { draft: GuideDraftInput }) {
-  const attachments = draft.attachments ?? [];
+  const { attachments } = draft;
   return (
     <aside className="panel preview" aria-labelledby="preview-title">
       <h2 id="preview-title">{draft.title || "未命名攻略"}</h2>

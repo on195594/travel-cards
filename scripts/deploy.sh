@@ -54,7 +54,6 @@ if git rev-parse --verify "${target}^{commit}" >/dev/null 2>&1; then
   revision="$(git rev-parse --verify "${target}^{commit}")"
   short_rev="$(git rev-parse --short "$revision")"
   image="travel-cards:git-${short_rev}"
-  legacy_image="travel-cards:git-${revision}"
 
   if [[ "$allow_dirty" != true && -n "$(git status --porcelain)" ]]; then
     printf 'Error: Working tree has uncommitted changes. Commit/stash them first or use --allow-dirty.\n' >&2
@@ -63,9 +62,6 @@ if git rev-parse --verify "${target}^{commit}" >/dev/null 2>&1; then
 
   if docker image inspect "$image" >/dev/null 2>&1; then
     printf 'Reusing release image %s...\n' "$image"
-  elif docker image inspect "$legacy_image" >/dev/null 2>&1; then
-    printf 'Tagging existing release image %s as %s...\n' "$legacy_image" "$image"
-    docker tag "$legacy_image" "$image"
   else
     printf 'Building immutable release image %s (%s)...\n' "$image" "$revision"
     build_dir="$(mktemp -d "${TMPDIR:-/tmp}/travel-cards-release.XXXXXXXX")"

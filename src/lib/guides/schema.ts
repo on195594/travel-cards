@@ -172,7 +172,7 @@ export function guideContent(guide: Guide): GuideDraftInput {
     itinerary: guide.itinerary,
     sections: guide.sections,
     sources: guide.sources,
-    attachments: guide.attachments ?? [],
+    attachments: guide.attachments,
   };
 }
 

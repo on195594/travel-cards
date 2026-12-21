@@ -3,10 +3,10 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import type { Guide, GuideAttachment, GuideDraftInput, ImageUpload } from "@/lib/guides/schema";
+import { guideContent, type Guide, type GuideAttachment, type GuideDraftInput, type ImageUpload } from "@/lib/guides/schema";
 import { AiAssistant } from "./editor/ai-assistant";
 import { AttachmentFields } from "./editor/attachment-fields";
-import { adoptCandidate, blankDraft, contentOf, mergeSavedSnapshot, resizeGuideDays, type CandidateReview } from "./editor/draft";
+import { adoptCandidate, blankDraft, mergeSavedSnapshot, resizeGuideDays, type CandidateReview } from "./editor/draft";
 import { EditorPreview } from "./editor/editor-preview";
 import { ItineraryFields } from "./editor/itinerary-fields";
 import { requestJson } from "./editor/request";
@@ -18,7 +18,8 @@ const subscribeToClient = () => () => {};
 export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
   const router = useRouter();
   const [saved, setSaved] = useState(initialGuide);
-  const [draft, setDraft] = useState<GuideDraftInput>(initialGuide ? contentOf(initialGuide) : blankDraft);
+  const savedDraft = saved ? guideContent(saved) : blankDraft;
+  const [draft, setDraft] = useState(savedDraft);
   const [daysInput, setDaysInput] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const messageRef = useRef<HTMLParagraphElement>(null);
@@ -27,7 +28,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
   const [busy, setBusy] = useState(false);
   const [freezeEditor, setFreezeEditor] = useState(false);
   const isSubmittingRef = useRef(false);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved ? contentOf(saved) : blankDraft)
+  const dirty = JSON.stringify(draft) !== JSON.stringify(savedDraft)
     || (daysInput !== null && Number(daysInput) !== draft.days);
 
   useEffect(() => {
@@ -201,7 +202,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
       onSuccess: ({ attachment }) => {
         setDraft((current) => ({
           ...current,
-          attachments: [...(current.attachments ?? []), attachment],
+          attachments: [...current.attachments, attachment],
         }));
         setMessage({ kind: "success", text: "附件已上传；可修改名称与说明，保存攻略后生效。" });
       },
@@ -323,7 +324,7 @@ export function GuideEditor({ initialGuide }: { initialGuide?: Guide }) {
           <SectionFields sections={draft.sections} onChange={(value) => field("sections", value)} />
           <SourceFields sources={draft.sources} onChange={(value) => field("sources", value)} isClient={isClient} />
           <AttachmentFields
-            attachments={draft.attachments ?? []}
+            attachments={draft.attachments}
             busy={busy}
             onChange={(value) => field("attachments", value)}
             onUpload={(file) => void uploadAttachmentFile(file)}

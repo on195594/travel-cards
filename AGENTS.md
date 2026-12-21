@@ -8,7 +8,7 @@
 - [README.md](./README.md)：运行状态、环境变量、命令与部署。
 - [PRODUCT.md](./PRODUCT.md)：产品定位。
 - [docs/frontend.md](./docs/frontend.md)：现有视觉系统；界面改动沿用它，不另起样式体系。
-- 涉及候选审核或阅读视图时，读[自适应界面方案](./docs/roadmaps/adaptive-ui.md)。SPEC 中标为提案的条款和路线图不代表已上线或已授权实施。
+- 涉及候选审核、问答或阅读视图时，读[自适应界面实现与验收](./docs/roadmaps/adaptive-ui.md)。待决项不代表实施授权。
 
 ## 工作方式
 

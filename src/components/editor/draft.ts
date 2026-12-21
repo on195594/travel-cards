@@ -1,7 +1,5 @@
 import { guideContent, type Guide, type GuideCandidate, type GuideDraftInput } from "@/lib/guides/schema";
 
-export { guideContent as contentOf };
-
 export const blankDraft: GuideDraftInput = {
   title: "",
   destination: "",
@@ -34,11 +32,10 @@ export const candidateLabels = {
 } satisfies Record<keyof GuideCandidate, string>;
 
 export function candidateConflicts(baseline: GuideCandidate, draft: GuideDraftInput, daysInput: string | null) {
-  const current = aiContentOf(draft);
-  const fields = Object.keys(current) as (keyof GuideCandidate)[];
+  const fields = Object.keys(baseline) as (keyof GuideCandidate)[];
   return fields.filter(key =>
     (key === "days" && daysInput !== null && Number(daysInput) !== draft.days)
-    || (baseline[key] !== current[key] && JSON.stringify(baseline[key]) !== JSON.stringify(current[key]))
+    || (baseline[key] !== draft[key] && JSON.stringify(baseline[key]) !== JSON.stringify(draft[key]))
   );
 }
 

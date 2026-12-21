@@ -1,4 +1,4 @@
-export type ClientRequestResult<T> =
+type ClientRequestResult<T> =
   | { kind: "ok"; data: T }
   | { kind: "error"; status: number; message: string };
 

@@ -34,4 +34,4 @@ Travel Cards 是人和 AI 一起维护的中文旅行攻略工作台，把对话
 
 ## References
 
-契约见 [SPEC](./SPEC.md)，运行状态见 [README](./README.md)，接入进展见[接入路线图](./docs/roadmaps/ai-client-integration.md)，界面演进见[自适应界面方案](./docs/roadmaps/adaptive-ui.md)。
+契约见 [SPEC](./SPEC.md)，运行状态见 [README](./README.md)，接入进展见[接入路线图](./docs/roadmaps/ai-client-integration.md)。

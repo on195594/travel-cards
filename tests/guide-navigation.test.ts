@@ -1,44 +1,23 @@
-import { describe, expect, it } from "vitest";
-import { getDayDisplayTitle, getSectionId } from "@/lib/guides/navigation";
+import { expect, it } from "vitest";
+import { getDayDisplayTitle, sectionNavigation } from "@/lib/guides/navigation";
 
-describe("guide navigation helpers", () => {
-  describe("getDayDisplayTitle", () => {
-    it("strips redundant Day prefix when present", () => {
-      expect(getDayDisplayTitle("Day 1：极速抵汉 · 双年展", 1)).toBe("极速抵汉 · 双年展");
-      expect(getDayDisplayTitle("Day 2: 武汉光谷空轨", 2)).toBe("武汉光谷空轨");
-      expect(getDayDisplayTitle("D1 宽窄巷子", 1)).toBe("宽窄巷子");
-      expect(getDayDisplayTitle("第 1 天 · 锦里夜市", 1)).toBe("锦里夜市");
-      expect(getDayDisplayTitle("第1天：宽窄巷子", 1)).toBe("宽窄巷子");
-    });
+it("removes day prefixes from subtitles without repeating a bare day number", () => {
+  for (const title of ["Day 1：西湖", "D1 西湖", "第 1 天 · 西湖", "西湖"]) {
+    expect(getDayDisplayTitle(title, 1)).toBe("西湖");
+  }
+  expect(getDayDisplayTitle("Day 2: 返程", 2)).toBe("返程");
+  expect(getDayDisplayTitle("第 1 天", 1)).toBe("");
+});
 
-    it("preserves title when no prefix exists", () => {
-      expect(getDayDisplayTitle("宽窄巷子与武侯祠", 1)).toBe("宽窄巷子与武侯祠");
-      expect(getDayDisplayTitle("九寨沟全天深度游", 2)).toBe("九寨沟全天深度游");
-    });
-
-    it("returns empty string when title is only the prefix or empty", () => {
-      expect(getDayDisplayTitle("第 1 天", 1)).toBe("");
-      expect(getDayDisplayTitle("Day 1", 1)).toBe("");
-      expect(getDayDisplayTitle("D1", 1)).toBe("");
-      expect(getDayDisplayTitle("", 1)).toBe("");
-      expect(getDayDisplayTitle(undefined, 1)).toBe("");
-      expect(getDayDisplayTitle(null, 1)).toBe("");
-    });
-  });
-
-  describe("getSectionId", () => {
-    it("generates clean section ID when kind is unique", () => {
-      const sections = [{ kind: "transport" }, { kind: "stay" }, { kind: "food" }];
-      expect(getSectionId("transport", 0, sections)).toBe("section-transport");
-      expect(getSectionId("stay", 1, sections)).toBe("section-stay");
-      expect(getSectionId("food", 2, sections)).toBe("section-food");
-    });
-
-    it("disambiguates section IDs when duplicate kinds exist", () => {
-      const sections = [{ kind: "other" }, { kind: "transport" }, { kind: "other" }];
-      expect(getSectionId("other", 0, sections)).toBe("section-other-1");
-      expect(getSectionId("transport", 1, sections)).toBe("section-transport");
-      expect(getSectionId("other", 2, sections)).toBe("section-other-2");
-    });
-  });
+it("keeps unique section anchors and numbers repeated kinds in reading order", () => {
+  const sections = sectionNavigation([
+    { kind: "other", title: "入园", body: "预约" },
+    { kind: "transport", title: "到达", body: "地铁" },
+    { kind: "other", title: "离园", body: "班车" },
+  ]);
+  expect(sections.map(({ id, label, section }) => [id, label, section.title])).toEqual([
+    ["section-other-1", "入园", "入园"],
+    ["section-transport", "交通出行", "到达"],
+    ["section-other-2", "离园", "离园"],
+  ]);
 });

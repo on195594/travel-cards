@@ -11,7 +11,7 @@
 | [frontend.md](./frontend.md) | 视觉系统与 UI 约定 |
 | [backup-restore.md](./backup-restore.md) | 共享 MongoDB 的边界与恢复 |
 | [roadmaps/ai-client-integration.md](./roadmaps/ai-client-integration.md) | 外部 AI 接入的验收状态与 Gemini 约束 |
-| [roadmaps/adaptive-ui.md](./roadmaps/adaptive-ui.md) | 自适应界面方案：候选审核、阅读视图、分阶段验收与回退 |
+| [roadmaps/adaptive-ui.md](./roadmaps/adaptive-ui.md) | 自适应界面：候选比较与采纳的区别、交互验收和待决事项 |
 
 ## 源码和运行目录
 

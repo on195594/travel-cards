@@ -10,8 +10,6 @@
 
 文档：[SPEC](./SPEC.md)（契约）、[PRODUCT](./PRODUCT.md)、[AGENTS](./AGENTS.md)、[docs 导航](./docs/README.md)（含源码目录）。
 
-[自适应界面方案](./docs/roadmaps/adaptive-ui.md)：P0、P1 的设计、验收与回退；P2 尚未实施。
-
 ## 本地配置
 
 ```bash
@@ -39,7 +37,7 @@ printf '%s' '你的管理员密码' | node scripts/hash-admin-password.mjs
 npm run deploy -- <commit> [--skip-tests]
 ```
 
-用指定提交构建镜像 `travel-cards:git-<commit>`（已存在就复用），默认先对镜像跑 `test:oauth`，再只替换 Web 容器（读取 `.env.local`，不动共用的 MongoDB 和 Nginx）并检查健康，失败自动回退。该提交已通过测试时加 `--skip-tests`。Nginx 用 Docker DNS 动态解析上游，容器重建不需要重载 Nginx。
+用指定提交构建镜像 `travel-cards:git-<短提交号>`（已存在就复用，核对完整提交号），默认先对镜像跑 `test:oauth`，再只替换 Web 容器（读取 `.env.local`，不动共用的 MongoDB 和 Nginx）并检查健康，失败自动回退。该提交已通过测试时加 `--skip-tests`。Nginx 用 Docker DNS 动态解析上游，容器重建不需要重载 Nginx。
 
 ## 本地开发
 
