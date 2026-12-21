@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 生产：<https://travel.keyi.win>，运行 `96250a3`（升级 Mongoose 和相关依赖，修复 npm 审计报告的 7 项漏洞），OAuth 启用。回退：`npm run deploy -- ed1fa0d --skip-tests`，本机保留旧镜像 `travel-cards:git-<提交>`。
+- 生产：<https://travel.keyi.win>，运行 `70d9954`（精简攻略渲染、编辑器状态与部署脚本），OAuth 启用。回退：`npm run deploy -- 96250a3 --skip-tests`，本机保留旧镜像 `travel-cards:git-<短提交号>`。
 - 已实现：攻略 CRUD、发布与撤回，R2 封面和附件，应用内 Gemini 候选审核与本地输入保护、问答列表和表格，公开路书的行程速览与单日随行，`/mcp` 七个工具，以及 OAuth 管理员同意与撤销。
 - 待做：在 Gemini 网页／手机端复验 `/mcp`（Gemini 仍用 2025 版握手，由无状态回退服务）。
 
